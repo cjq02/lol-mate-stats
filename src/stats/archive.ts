@@ -376,25 +376,54 @@ function participantRank(
   return { rank: better + 1, total: scored.length };
 }
 
-/** 批量读取某个玩家这些对局里的评分排名，用于战绩列表 */
-export async function getPlayerMatchRanks(
-  puuid: string,
-  gameIds: number[],
-): Promise<Map<number, { rank: number; total: number }>> {
-  const result = new Map<number, { rank: number; total: number }>();
-  const ids = [...new Set(gameIds.filter((id) => id > 0))];
+/**
+ * 批量读取多名玩家在各自对局里的评分排名。
+ * 所有对局合并成一次查询，避免选人阶段每名队友各查一次。
+ */
+export async function getPlayerMatchRanksBatch(
+  requests: Array<{ puuid: string; gameIds: number[] }>,
+): Promise<Map<string, Map<number, { rank: number; total: number }>>> {
+  const result = new Map<string, Map<number, { rank: number; total: number }>>();
+  const normalized: Array<{ puuid: string; ids: number[] }> = [];
+  const allGames = new Set<number>();
+  for (const request of requests) {
+    if (!request.puuid) continue;
+    const ids = [...new Set(request.gameIds.filter((id) => id > 0))];
+    if (!ids.length) continue;
+    normalized.push({ puuid: request.puuid, ids });
+    for (const id of ids) allGames.add(id);
+    if (!result.has(request.puuid)) result.set(request.puuid, new Map());
+  }
+  if (!normalized.length) return result;
+
   const db = await getDb();
-  if (!db || !puuid || !ids.length) return result;
+  if (!db) return result;
   try {
-    const participantsByGame = await loadParticipantsByGame(db, ids);
-    for (const [gameId, participants] of participantsByGame) {
-      const rank = participantRank(participants, puuid);
-      if (rank) result.set(gameId, rank);
+    const participantsByGame = await loadParticipantsByGame(db, [...allGames]);
+    for (const { puuid, ids } of normalized) {
+      const ranks = result.get(puuid);
+      if (!ranks) continue;
+      for (const gameId of ids) {
+        const participants = participantsByGame.get(gameId);
+        if (!participants) continue;
+        const rank = participantRank(participants, puuid);
+        if (rank) ranks.set(gameId, rank);
+      }
     }
   } catch {
     /* 排名读取失败不影响战绩列表 */
   }
   return result;
+}
+
+/** 批量读取某个玩家这些对局里的评分排名，用于战绩列表 */
+export async function getPlayerMatchRanks(
+  puuid: string,
+  gameIds: number[],
+): Promise<Map<number, { rank: number; total: number }>> {
+  if (!puuid) return new Map();
+  const all = await getPlayerMatchRanksBatch([{ puuid, gameIds }]);
+  return all.get(puuid) ?? new Map();
 }
 
 /**

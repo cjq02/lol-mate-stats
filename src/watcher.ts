@@ -49,6 +49,7 @@ import {
   getPlayerChampionScores,
   getPlayerChampionRadar,
   getPlayerMatchRanks,
+  getPlayerMatchRanksBatch,
   getPlayerMatchTags,
   getPlayerMatches,
   getPlayerScores,
@@ -511,15 +512,30 @@ export class LiveSource implements DataSource {
   /** 旧缓存详情没有写入每局名次，打开时按存档补算一次，保证近期卡片能显示平均排名 */
   private async enrichDetailRanks(detail: MatchDetail): Promise<boolean> {
     let changed = false;
-    await mapLimit(detail.players ?? [], 4, async (player) => {
+    const pending: Array<{
+      player: PlayerReport;
+      games: NonNullable<PlayerReport['games']>;
+      puuid: string;
+      missing: number[];
+    }> = [];
+    for (const player of detail.players ?? []) {
       const games = player.games ?? [];
-      if (!player.puuid || !games.length) return;
+      if (!player.puuid || !games.length) continue;
       const missing = games
         .filter((game) => !game.tags?.includes('重开') && !(Number(game.rank) > 0))
-        .map((game) => game.gameId);
-      if (missing.length) {
-        const ranks = await getPlayerMatchRanks(player.puuid, missing);
-        for (const game of games) {
+        .map((game) => game.gameId)
+        .filter((gameId) => gameId > 0);
+      if (missing.length) pending.push({ player, games, puuid: player.puuid, missing });
+    }
+    if (pending.length) {
+      // 一局详情最多 10 名玩家，合并成一次查询，避免逐个查存档
+      const rankMap = await getPlayerMatchRanksBatch(
+        pending.map((item) => ({ puuid: item.puuid, gameIds: item.missing })),
+      );
+      for (const item of pending) {
+        const ranks = rankMap.get(item.puuid);
+        if (!ranks?.size) continue;
+        for (const game of item.games) {
           const rank = ranks.get(game.gameId);
           if (rank && !(Number(game.rank) > 0)) {
             game.rank = rank.rank;
@@ -528,13 +544,16 @@ export class LiveSource implements DataSource {
           }
         }
       }
-      if (!player.recent) return;
+    }
+    for (const player of detail.players ?? []) {
+      const games = player.games ?? [];
+      if (!player.recent || !games.length) continue;
       const { avgRank, avgRankGames } = averageGameRank(games);
       if (player.recent.avgRank !== avgRank || player.recent.avgRankGames !== avgRankGames) {
         player.recent = { ...player.recent, avgRank, avgRankGames };
         changed = true;
       }
-    });
+    }
     return changed;
   }
 

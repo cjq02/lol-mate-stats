@@ -25,7 +25,7 @@ import {
   getPlayerBaselines,
   getPlayerChampionUsages,
   getPlayerRecentAnalyzedGames,
-  getPlayerMatchRanks,
+  getPlayerMatchRanksBatch,
   type PlayerHistorySample,
 } from './archive.js';
 import { currentQueueGroup, gameQueueGroup, modeFromQueue, queueGroupName } from './constants.js';
@@ -122,6 +122,12 @@ export class ReportCollector {
   private saveTimer?: NodeJS.Timeout;
   /** 串行写库，避免多个缓存同时更新时互相覆盖 */
   private saveQueue: Promise<void> = Promise.resolve();
+  /** 只把本轮变化过的缓存写库，避免每次都重写全部报告 */
+  private readonly dirtyReports = new Set<string>();
+  private readonly dirtySummoners = new Set<number>();
+  private readonly dirtySummonersByName = new Set<string>();
+  private readonly dirtyRanks = new Set<string>();
+  private championMapDirty = false;
 
   constructor(
     private readonly api: LcuApi,
@@ -146,11 +152,18 @@ export class ReportCollector {
     this.itemPriceRetryAt = 0;
     this.historyRetryAt = 0;
     this.historyBackoffMs = 0;
+    this.dirtyReports.clear();
+    this.dirtySummoners.clear();
+    this.dirtySummonersByName.clear();
+    this.dirtyRanks.clear();
+    this.championMapDirty = false;
     if (this.saveTimer) {
       clearTimeout(this.saveTimer);
       this.saveTimer = undefined;
     }
     void (async () => {
+      // 等正在进行的写盘结束后再清库，避免旧数据被写回来
+      await this.saveQueue.catch(() => undefined);
       const db = await getDb();
       if (!db) return;
       try {
@@ -177,9 +190,13 @@ export class ReportCollector {
   invalidateReport(summonerId: number): void {
     const prefix = `${REPORT_CACHE_VERSION}:${summonerId}:`;
     for (const key of [...this.reportCache.keys()]) {
-      if (key.startsWith(prefix)) this.reportCache.delete(key);
+      if (key.startsWith(prefix)) {
+        this.reportCache.delete(key);
+        this.dirtyReports.delete(key);
+      }
     }
     void (async () => {
+      await this.saveQueue.catch(() => undefined);
       const db = await getDb();
       if (!db) return;
       try {
@@ -317,40 +334,84 @@ export class ReportCollector {
     return this.saveQueue;
   }
 
+  private rememberReport(cacheKey: string, entry: CachedReport): void {
+    this.reportCache.set(cacheKey, entry);
+    this.dirtyReports.add(cacheKey);
+    this.scheduleSave();
+  }
+
+  /** 只更新访问时间时标记脏，但不额外触发写盘 */
+  private touchReport(cacheKey: string): void {
+    this.dirtyReports.add(cacheKey);
+  }
+
+  private rememberSummoner(
+    summonerId: number,
+    entry: { at: number; info: SummonerInfo | null },
+  ): void {
+    this.summonerCache.set(summonerId, entry);
+    this.dirtySummoners.add(summonerId);
+    this.scheduleSave();
+  }
+
+  private rememberSummonerByName(
+    name: string,
+    entry: { at: number; info: SummonerInfo | null },
+  ): void {
+    this.summonerByNameCache.set(name, entry);
+    this.dirtySummonersByName.add(name);
+    this.scheduleSave();
+  }
+
+  private rememberRank(puuid: string, entry: { at: number; rank: RankInfo | null }): void {
+    this.rankCache.set(puuid, entry);
+    this.dirtyRanks.add(puuid);
+    this.scheduleSave();
+  }
+
+  private hasDirtyCache(): boolean {
+    return (
+      this.dirtyReports.size > 0 ||
+      this.dirtySummoners.size > 0 ||
+      this.dirtySummonersByName.size > 0 ||
+      this.dirtyRanks.size > 0 ||
+      this.championMapDirty
+    );
+  }
+
+  /** 只序列化本轮变化过的缓存；过期或已删除的键直接移出脏集合 */
   private serializeCache(): PersistedCache {
     const now = Date.now();
     const fresh = (at: number, ttl: number): boolean => now - at >= 0 && now - at < ttl;
-    const byNewest = <K, T extends { at: number }>(a: [K, T], b: [K, T]): number =>
-      b[1].at - a[1].at;
+    const collect = <K, T extends { at: number }>(
+      keys: Set<K>,
+      map: Map<K, T>,
+      ttl: number,
+    ): Array<[K, T]> => {
+      const entries: Array<[K, T]> = [];
+      for (const key of [...keys]) {
+        const entry = map.get(key);
+        if (!entry || !fresh(entry.at, ttl)) {
+          keys.delete(key);
+          continue;
+        }
+        entries.push([key, entry]);
+      }
+      return entries;
+    };
 
-    const reports = [...this.reportCache.entries()]
-      .filter(([, entry]) => fresh(entry.at, REPORT_RETENTION_MS))
-      .sort(byNewest)
-      .slice(0, MAX_PERSISTED);
-    const summoners = [...this.summonerCache.entries()]
-      .filter(([, entry]) => fresh(entry.at, DAY_MS))
-      .sort(byNewest)
-      .slice(0, MAX_PERSISTED);
-    const summonersByName = [...this.summonerByNameCache.entries()]
-      .filter(([, entry]) => fresh(entry.at, DAY_MS))
-      .sort(byNewest)
-      .slice(0, MAX_PERSISTED);
-    const ranks = [...this.rankCache.entries()]
-      .filter(([, entry]) => fresh(entry.at, DAY_MS))
-      .sort(byNewest)
-      .slice(0, MAX_PERSISTED);
     const championMap =
-      this.championMap && fresh(this.championMapAt, DAY_MS)
+      this.championMapDirty && this.championMap && fresh(this.championMapAt, DAY_MS)
         ? { at: this.championMapAt, entries: [...this.championMap.entries()] }
         : undefined;
 
     return {
       version: CACHE_VERSION,
       savedAt: now,
-      reports,
-      summoners,
-      summonersByName,
-      ranks,
+      reports: collect(this.dirtyReports, this.reportCache, REPORT_RETENTION_MS),
+      summoners: collect(this.dirtySummoners, this.summonerCache, DAY_MS),
+      summonersByName: collect(this.dirtySummonersByName, this.summonerByNameCache, DAY_MS),
+      ranks: collect(this.dirtyRanks, this.rankCache, DAY_MS),
       championMap,
     };
   }
@@ -358,8 +419,22 @@ export class ReportCollector {
   private async writeCache(): Promise<void> {
     const db = await getDb();
     if (!db) return;
+    if (!this.hasDirtyCache()) return;
 
+    // 写盘开始时先记下引用和时间戳，期间又有更新的话保留脏标记等下一轮
+    const championMapDirty = this.championMapDirty;
+    const championMapRef = this.championMap;
     const data = this.serializeCache();
+    const reportAts = new Map(data.reports.map(([key, entry]) => [key, entry.at]));
+    if (
+      !data.reports.length &&
+      !data.summoners.length &&
+      !data.summonersByName.length &&
+      !data.ranks.length &&
+      !championMapDirty
+    ) {
+      return;
+    }
     const cutoff = Date.now() - DAY_MS;
     const reportCutoff = Date.now() - REPORT_RETENTION_MS;
 
@@ -452,14 +527,16 @@ export class ReportCollector {
           [MAX_PERSISTED],
         );
 
-        if (data.championMap) {
-          await connection.query(
-            `INSERT INTO champion_map (id, at, payload) VALUES (1, ?, ?)
-             ON DUPLICATE KEY UPDATE at = VALUES(at), payload = VALUES(payload)`,
-            [data.championMap.at, JSON.stringify(data.championMap.entries)],
-          );
-        } else {
-          await connection.query('DELETE FROM champion_map WHERE id = 1');
+        if (championMapDirty) {
+          if (data.championMap) {
+            await connection.query(
+              `INSERT INTO champion_map (id, at, payload) VALUES (1, ?, ?)
+               ON DUPLICATE KEY UPDATE at = VALUES(at), payload = VALUES(payload)`,
+              [data.championMap.at, JSON.stringify(data.championMap.entries)],
+            );
+          } else {
+            await connection.query('DELETE FROM champion_map WHERE id = 1');
+          }
         }
 
         const setMeta =
@@ -467,6 +544,34 @@ export class ReportCollector {
         await connection.query(setMeta, ['version', String(CACHE_VERSION)]);
         await connection.query(setMeta, ['savedAt', String(Date.now())]);
       });
+
+      // 只清理已经写入且期间没有再次变化的部分，期间的新更新留到下一轮
+      for (const [key, entry] of data.reports) {
+        if (
+          this.reportCache.get(key) === entry &&
+          this.reportCache.get(key)?.at === reportAts.get(key)
+        ) {
+          this.dirtyReports.delete(key);
+        }
+      }
+      for (const [summonerId, entry] of data.summoners) {
+        if (this.summonerCache.get(summonerId) === entry) {
+          this.dirtySummoners.delete(summonerId);
+        }
+      }
+      for (const [name, entry] of data.summonersByName) {
+        if (this.summonerByNameCache.get(name) === entry) {
+          this.dirtySummonersByName.delete(name);
+        }
+      }
+      for (const [puuid, entry] of data.ranks) {
+        if (this.rankCache.get(puuid) === entry) {
+          this.dirtyRanks.delete(puuid);
+        }
+      }
+      if (championMapDirty && this.championMap === championMapRef) {
+        this.championMapDirty = false;
+      }
     } catch {
       /* 写盘失败时保留内存缓存，下次防抖会重试 */
     }
@@ -757,6 +862,7 @@ export class ReportCollector {
       const latestGameId = await this.peekLatestGameId(base.puuid);
       if (latestGameId === undefined || latestGameId === cached.latestGameId) {
         cached.at = Date.now();
+        this.touchReport(cacheKey);
         return this.withLiveData(cached.report, base);
       }
 
@@ -768,8 +874,7 @@ export class ReportCollector {
         championMap,
       );
       if (incremental) {
-        this.reportCache.set(cacheKey, incremental);
-        this.scheduleSave();
+        this.rememberReport(cacheKey, incremental);
         return this.withLiveData(incremental.report, base);
       }
     }
@@ -820,12 +925,11 @@ export class ReportCollector {
               ? `最近 ${analyzed.length} 场没有${label}记录`
               : '近期的对局无法解析（可能隐藏了战绩）',
         };
-        this.reportCache.set(cacheKey, {
+        this.rememberReport(cacheKey, {
           at: Date.now(),
           latestGameId,
           report,
         });
-        this.scheduleSave();
         return report;
       }
 
@@ -841,12 +945,11 @@ export class ReportCollector {
         loading: false,
         error: undefined,
       };
-      this.reportCache.set(cacheKey, {
+      this.rememberReport(cacheKey, {
         at: Date.now(),
         latestGameId,
         report,
       });
-      this.scheduleSave();
       return report;
     } catch (error) {
       return {
@@ -959,6 +1062,7 @@ export class ReportCollector {
       const latestGameId = await this.peekLatestGameId(base.puuid ?? member.puuid);
       if (latestGameId === undefined || latestGameId === cached.latestGameId) {
         cached.at = Date.now();
+        this.touchReport(cacheKey);
         return this.withSessionData(cached.report, member, base, championMap);
       }
 
@@ -970,8 +1074,7 @@ export class ReportCollector {
         championMap,
       );
       if (incremental) {
-        this.reportCache.set(cacheKey, incremental);
-        this.scheduleSave();
+        this.rememberReport(cacheKey, incremental);
         return this.withSessionData(incremental.report, member, base, championMap);
       }
     }
@@ -1020,12 +1123,11 @@ export class ReportCollector {
             ? `最近 ${games.length} 场没有${label}记录`
             : '近期的对局无法解析（可能隐藏了战绩）',
         };
-        this.reportCache.set(cacheKey, {
+        this.rememberReport(cacheKey, {
           at: Date.now(),
           latestGameId,
           report,
         });
-        this.scheduleSave();
         return report;
       }
 
@@ -1042,12 +1144,11 @@ export class ReportCollector {
         labels: summary.labels,
         error: undefined,
       };
-      this.reportCache.set(cacheKey, {
+      this.rememberReport(cacheKey, {
         at: Date.now(),
         latestGameId,
         report,
       });
-      this.scheduleSave();
       return report;
     } catch (error) {
       return {
@@ -1115,32 +1216,46 @@ export class ReportCollector {
         (game) => !game.tags?.includes('重开') && !(Number(game.rank) > 0),
       );
     });
-    await mapLimit(rankTargets, 5, async (report) => {
+    const rankRequests: Array<{
+      report: PlayerReport;
+      games: AnalyzedGame[];
+      puuid: string;
+      missing: number[];
+    }> = [];
+    for (const report of rankTargets) {
       const puuid = report.puuid;
       const games = report.games ?? [];
-      if (!puuid) return;
+      if (!puuid) continue;
       const missing = games
         .filter((game) => !game.tags?.includes('重开') && !(Number(game.rank) > 0))
         .map((game) => game.gameId)
         .filter((gameId) => gameId > 0);
-      if (!missing.length) return;
+      if (!missing.length) continue;
       const attemptKey = `${puuid}:${missing.join(',')}`;
       const attemptedAt = this.recentRankAt.get(attemptKey);
-      if (attemptedAt && now - attemptedAt < TTL) return;
+      if (attemptedAt && now - attemptedAt < TTL) continue;
       this.recentRankAt.set(attemptKey, now);
-
-      const ranks = await getPlayerMatchRanks(puuid, missing);
-      if (!ranks.size) return;
-      for (const game of games) {
-        const rank = ranks.get(game.gameId);
-        if (rank && !(Number(game.rank) > 0)) {
-          game.rank = rank.rank;
-          game.rankTotal = rank.total;
+      rankRequests.push({ report, games, puuid, missing });
+    }
+    if (rankRequests.length) {
+      // 多名队友的对局合并成一次查询，走隧道时少几个往返
+      const rankMap = await getPlayerMatchRanksBatch(
+        rankRequests.map((item) => ({ puuid: item.puuid, gameIds: item.missing })),
+      );
+      for (const item of rankRequests) {
+        const ranks = rankMap.get(item.puuid);
+        if (!ranks?.size) continue;
+        for (const game of item.games) {
+          const rank = ranks.get(game.gameId);
+          if (rank && !(Number(game.rank) > 0)) {
+            game.rank = rank.rank;
+            game.rankTotal = rank.total;
+          }
         }
+        const enriched = withRecentAvgRank(item.report);
+        if (enriched !== item.report) item.report.recent = enriched.recent;
       }
-      const enriched = withRecentAvgRank(report);
-      if (enriched !== report) report.recent = enriched.recent;
-    });
+    }
 
     for (const report of targets) {
       // 旧报告缓存可能只有 1 场排名；统一按当前规则重算/清理，避免继续显示“平均 #2”
@@ -1366,8 +1481,7 @@ export class ReportCollector {
     } catch {
       info = null;
     }
-    this.summonerCache.set(summonerId, { at: Date.now(), info });
-    this.scheduleSave();
+    this.rememberSummoner(summonerId, { at: Date.now(), info });
     return info;
   }
 
@@ -1383,8 +1497,7 @@ export class ReportCollector {
     } catch {
       info = null;
     }
-    this.summonerByNameCache.set(name, { at: Date.now(), info });
-    this.scheduleSave();
+    this.rememberSummonerByName(name, { at: Date.now(), info });
     return info;
   }
 
@@ -1392,8 +1505,7 @@ export class ReportCollector {
     const cached = this.rankCache.get(puuid);
     if (!force && cached && Date.now() - cached.at < 24 * 60 * 60_000) return cached.rank;
     const rank = await this.api.getRankedStats(puuid);
-    this.rankCache.set(puuid, { at: Date.now(), rank });
-    this.scheduleSave();
+    this.rememberRank(puuid, { at: Date.now(), rank });
     return rank;
   }
 
@@ -1574,6 +1686,7 @@ export class ReportCollector {
     try {
       this.championMap = await this.api.getChampionMap(force);
       this.championMapAt = Date.now();
+      this.championMapDirty = true;
       this.scheduleSave();
     } catch {
       this.championMap ??= new Map();
