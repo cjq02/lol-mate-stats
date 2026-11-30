@@ -92,7 +92,21 @@ async function connect(): Promise<Pool | undefined> {
 }
 
 /** 表结构版本：每次新增迁移递增，旧库启动时按顺序补齐 */
-const SCHEMA_VERSION = 9;
+const SCHEMA_VERSION = 10;
+
+/**
+ * 回填同局评分名次。评分只在归档和重算时变化，
+ * 查历史数据时直接读这一列，避免每次都扫全部参与者再窗口排名。
+ */
+export const BACKFILL_GAME_RANK_SQL = `UPDATE match_participants p
+  JOIN (
+    SELECT game_id, participant_id,
+           RANK() OVER (PARTITION BY game_id ORDER BY score DESC) AS game_rank
+    FROM match_participants
+    WHERE score IS NOT NULL
+  ) ranked ON ranked.game_id = p.game_id AND ranked.participant_id = p.participant_id
+  SET p.game_rank = ranked.game_rank
+  WHERE p.game_rank IS NULL`;
 
 interface SchemaMigration {
   version: number;
@@ -278,6 +292,23 @@ const SCHEMA_MIGRATIONS: SchemaMigration[] = [
       // 明文时间线平均 146 KB/场，压缩后约 15 KB，是本项目占用最大的数据
       logTag('db', '正在把 match_timelines.payload 改成 LONGBLOB，大表需要重建一次');
       await db.query('ALTER TABLE match_timelines MODIFY payload LONGBLOB NOT NULL');
+    },
+  },
+  {
+    version: 10,
+    describe: '对局参与者增加同局评分名次',
+    up: async (db) => {
+      if (!(await hasColumn(db, 'match_participants', 'game_rank'))) {
+        await db.query('ALTER TABLE match_participants ADD COLUMN game_rank SMALLINT NULL');
+      }
+      const [rows] = await db.query<RowDataPacket[]>(
+        `SELECT COUNT(*) AS n FROM match_participants
+          WHERE score IS NOT NULL AND game_rank IS NULL`,
+      );
+      if (Number(rows[0]?.n ?? 0) > 0) {
+        logTag('db', '正在回填同局评分名次，首次升级可能需要几十秒');
+        await db.query(BACKFILL_GAME_RANK_SQL);
+      }
     },
   },
 ];

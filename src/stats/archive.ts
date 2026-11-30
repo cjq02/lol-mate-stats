@@ -332,6 +332,35 @@ async function loadParticipantsByGame(
   return result;
 }
 
+/**
+ * 一场对局内按评分生成名次，只统计有评分的玩家；同分并列，下一名跳号。
+ * 与 MySQL 的 RANK() OVER (PARTITION BY game_id ORDER BY score DESC) 口径一致。
+ */
+export function rankGameScores(
+  entries: Array<{ participantId: number; score: number | null }>,
+): Map<number, number> {
+  const scored = entries
+    .filter(
+      (entry) =>
+        entry.participantId > 0 &&
+        entry.score !== null &&
+        Number.isFinite(entry.score),
+    )
+    .sort((a, b) => (b.score as number) - (a.score as number));
+  const ranks = new Map<number, number>();
+  let previousScore = Number.NaN;
+  let previousRank = 0;
+  scored.forEach((entry, index) => {
+    const score = entry.score as number;
+    if (score !== previousScore) {
+      previousRank = index + 1;
+      previousScore = score;
+    }
+    ranks.set(entry.participantId, previousRank);
+  });
+  return ranks;
+}
+
 /** 一场对局里某个玩家的评分排名，只统计有评分的玩家；同分并列 */
 function participantRank(
   participants: ArchivedParticipant[],
@@ -493,6 +522,15 @@ export async function archiveGames(
           ]);
         });
 
+        // 行内第 28 列是 score（从 0 开始数），同局名次由这一列算出
+        const ranks = rankGameScores(
+          rows.map((row) => ({
+            participantId: Number(row[1]),
+            score: row[27] === null ? null : Number(row[27]),
+          })),
+        );
+        for (const row of rows) row.push(ranks.get(Number(row[1])) ?? null);
+
         if (rows.length) {
           await connection.query(
             `INSERT INTO match_participants
@@ -500,7 +538,7 @@ export async function archiveGames(
                 champion_id, champion_name, \`position\`, win, kills, deaths, assists,
                 cs, gold, damage, damage_taken, heal, vision,
                 item0, item1, item2, item3, item4, item5, item6,
-                is_bot, score, tags)
+                is_bot, score, tags, game_rank)
              VALUES ?`,
             [rows],
           );
@@ -1282,8 +1320,7 @@ export async function getChampionOverallScores(
     ...missing.map((id) => id + 60000),
     ...appearance.params,
   ];
-  // 排名先在「同局所有有评分的参与者」里用窗口函数算好，再筛英雄 / 玩家，
-  // 与原来的自连接计数等价，但不用为每个参与者再扫一遍同局 10 人。
+  // 同局名次在归档时已写入 game_rank，这里直接聚合，避免每次查询重算窗口排名。
   const conditions = [`r.champion_id IN (${placeholders})`, 'r.puuid IS NOT NULL'];
   const modeFilter = mode ? championModeFilterSql(mode, 'r', 'r') : undefined;
   if (modeFilter) conditions.push(modeFilter);
@@ -1300,13 +1337,14 @@ export async function getChampionOverallScores(
        FROM (
          SELECT p.game_id, p.champion_id, p.champion_name, p.score, p.win, p.puuid,
                 p.\`position\`, m.queue_id, m.game_mode,
-                RANK() OVER (PARTITION BY p.game_id ORDER BY p.score DESC) AS game_rank${
+                p.game_rank AS game_rank${
                   appearance.rankColumn ? `,\n                ${appearance.rankColumn}` : ''
                 }
          FROM match_participants p
          JOIN matches m ON m.game_id = p.game_id
          ${matchWindow.join}
          WHERE p.score IS NOT NULL
+           AND p.game_rank IS NOT NULL
            AND m.duration_seconds > 300
            AND COALESCE(m.game_mode, '') <> 'PRACTICETOOL'
        ) r
@@ -1510,13 +1548,14 @@ export async function getAllChampionOverallScores(
        FROM (
          SELECT p.game_id, p.champion_id, p.champion_name, p.score, p.win, p.puuid,
                 p.\`position\`, m.queue_id, m.game_mode,
-                RANK() OVER (PARTITION BY p.game_id ORDER BY p.score DESC) AS game_rank${
+                p.game_rank AS game_rank${
                   appearance.rankColumn ? `,\n                ${appearance.rankColumn}` : ''
                 }
          FROM match_participants p
          JOIN matches m ON m.game_id = p.game_id
          ${matchWindow.join}
          WHERE p.score IS NOT NULL
+           AND p.game_rank IS NOT NULL
            AND m.duration_seconds > 300
            AND COALESCE(m.game_mode, '') <> 'PRACTICETOOL'
        ) r
@@ -1928,10 +1967,11 @@ export async function getChampionOverallWindow(
   }
   if (!missing.length) return result;
 
-  // 先圈定包含目标英雄的对局再算同局排名，避免每条刷新都扫全部参与者
+  // 只扫目标英雄自己的出场记录，同局名次直接读 game_rank，
+  // 不再为包含目标英雄的所有对局重算一遍全员窗口排名。
   const targetPlaceholders = missing.flatMap(() => ['?', '?']).join(',');
   const idPlaceholders = missing.map(() => '?').join(',');
-  const modeFilter = mode ? championModeFilterSql(mode, 'g', 'g') : undefined;
+  const modeFilter = mode ? championModeFilterSql(mode, 'm', 'p') : undefined;
   const params: Array<string | number> = [
     recent,
     recent,
@@ -1954,30 +1994,23 @@ export async function getChampionOverallWindow(
               AVG(r.score) AS avg_score,
               AVG(r.game_rank) AS avg_rank
        FROM (
-         SELECT g.champion_id, g.score, g.win, g.game_rank,
+         SELECT ${NORMALIZED_CHAMPION_ID} AS champion_id,
+                p.score, p.win, p.game_rank,
                 ROW_NUMBER() OVER (
-                  PARTITION BY g.champion_id
-                  ORDER BY g.game_creation DESC, g.game_id DESC
+                  PARTITION BY ${NORMALIZED_CHAMPION_ID}
+                  ORDER BY m.game_creation DESC, p.game_id DESC
                 ) AS appearance_rank
-         FROM (
-           SELECT ${NORMALIZED_CHAMPION_ID} AS champion_id,
-                  p.game_id, p.win, p.score,
-                  p.\`position\`, m.queue_id, m.game_mode, m.game_creation,
-                  RANK() OVER (PARTITION BY p.game_id ORDER BY p.score DESC) AS game_rank
-           FROM match_participants p
-           JOIN matches m ON m.game_id = p.game_id
-           JOIN (
-             SELECT DISTINCT p2.game_id
-             FROM match_participants p2
-             WHERE p2.score IS NOT NULL
-               AND p2.champion_id IN (${targetPlaceholders})
-           ) tg ON tg.game_id = p.game_id
-           WHERE p.score IS NOT NULL
-             AND m.duration_seconds > 300
-             AND COALESCE(m.game_mode, '') <> 'PRACTICETOOL'
-         ) g
-         WHERE g.champion_id IN (${idPlaceholders})${modeFilter ? `\n           AND ${modeFilter}` : ''}
+         FROM match_participants p
+         JOIN matches m ON m.game_id = p.game_id
+         WHERE p.champion_id IN (${targetPlaceholders})
+           AND p.score IS NOT NULL
+           AND p.game_rank IS NOT NULL
+           AND m.duration_seconds > 300
+           AND COALESCE(m.game_mode, '') <> 'PRACTICETOOL'${
+             modeFilter ? `\n           AND ${modeFilter}` : ''
+           }
        ) r
+       WHERE r.champion_id IN (${idPlaceholders})
        GROUP BY r.champion_id`,
       params,
     );

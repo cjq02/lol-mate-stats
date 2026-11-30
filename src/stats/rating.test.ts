@@ -32,6 +32,7 @@ import {
   DEFAULT_PLAYER_RANGE_SCOPE,
   overallAppearanceRange,
   parseChampionRangeScope,
+  rankGameScores,
 } from './archive.js';
 import { championRole, championRoleProfile } from './champion-roles.js';
 import { classifyPatchDirection, championSectionHtml, parseChampionPatchSection, translatePatchLabel } from './patch-notes.js';
@@ -4276,6 +4277,29 @@ test('迁移没跑成时退化的 base64 文本也能读回', () => {
 test('空时间线不会让解码抛错', () => {
   assert.equal(decodeTimelinePayload(''), '');
   assert.equal(decodeTimelinePayload(undefined), '');
+});
+
+test('同局评分名次按分数倒序且同分并列', () => {
+  const ranks = rankGameScores([
+    { participantId: 1, score: 10 },
+    { participantId: 2, score: 10 },
+    { participantId: 3, score: 8 },
+    { participantId: 4, score: null },
+    { participantId: 5, score: 6 },
+  ]);
+  assert.equal(ranks.get(1), 1, '最高分并列第 1');
+  assert.equal(ranks.get(2), 1, '同分并列第 1');
+  assert.equal(ranks.get(3), 3, '并列后下一名跳号到第 3');
+  assert.equal(ranks.get(4), undefined, '没有评分的参与者不参与排名');
+  assert.equal(ranks.get(5), 4, '最后一名按实际名次');
+});
+
+test('同局评分名次忽略人机和无评分记录', () => {
+  const ranks = rankGameScores([
+    { participantId: 0, score: 99 },
+    { participantId: 7, score: null },
+  ]);
+  assert.equal(ranks.size, 0, '没有有效评分时返回空表');
 });
 
 console.log(`\n${passed} 项测试全部通过`);

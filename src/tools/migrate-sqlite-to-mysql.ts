@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type { ResultSetHeader } from 'mysql2/promise';
 import {
+  BACKFILL_GAME_RANK_SQL,
   closeDb,
   DATA_DIR,
   DB_CONFIGURED,
@@ -192,6 +193,17 @@ async function main(): Promise<void> {
         await pool.query<ResultSetHeader>(sql, [values]);
       }
       console.log(`${table.name}: ${rows.length} 行`);
+    }
+
+    // 旧 SQLite 没有 game_rank 列，导入后补算一次同局评分名次
+    const [missing] = await pool.query(
+      `SELECT COUNT(*) AS n FROM match_participants
+        WHERE score IS NOT NULL AND game_rank IS NULL`,
+    );
+    const pending = Number((missing as Array<{ n?: number }>)[0]?.n ?? 0);
+    if (pending > 0) {
+      console.log(`正在补算 ${pending} 条参与者的同局评分名次…`);
+      await pool.query(BACKFILL_GAME_RANK_SQL);
     }
 
     console.log('迁移完成。');

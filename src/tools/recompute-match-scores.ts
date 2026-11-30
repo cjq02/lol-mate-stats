@@ -1,6 +1,7 @@
 import '../env.js';
 import { closeDb, getDb } from '../stats/store.js';
 import { championRoleProfile } from '../stats/champion-roles.js';
+import { rankGameScores } from '../stats/archive.js';
 import {
   capAfkScores,
   isAfkLikeRelative,
@@ -232,15 +233,27 @@ async function main(): Promise<void> {
         afkIds,
       );
 
+      const ranks = rankGameScores(
+        participants.map((participant) => ({
+          participantId: Number(participant.participant_id),
+          score: cappedScores.get(Number(participant.participant_id)) ?? null,
+        })),
+      );
       const cases = participants.map(() => 'WHEN ? THEN ?').join(' ');
-      const updateParams: Array<number | string> = [];
+      const updateParams: Array<number | string | null> = [];
       participants.forEach((participant) => {
         const participantId = Number(participant.participant_id);
         updateParams.push(participantId, cappedScores.get(participantId) ?? 0);
       });
+      participants.forEach((participant) => {
+        const participantId = Number(participant.participant_id);
+        updateParams.push(participantId, ranks.get(participantId) ?? null);
+      });
       updateParams.push(gameId);
       await db.query(
-        `UPDATE match_participants SET score = CASE participant_id ${cases} END
+        `UPDATE match_participants
+         SET score = CASE participant_id ${cases} END,
+             game_rank = CASE participant_id ${cases} END
          WHERE game_id = ?`,
         updateParams,
       );
