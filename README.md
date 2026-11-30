@@ -97,7 +97,21 @@ ssh -N -L 13306:127.0.0.1:3306 cjq.tencent
 ```dotenv
 LOL_MATE_MYSQL_HOST=127.0.0.1
 LOL_MATE_MYSQL_PORT=13306
+# 走隧道后不要再开 MySQL 自己的 TLS，避免套两层加密
+# LOL_MATE_MYSQL_SSL=1
 ```
+
+隧道建议交给 systemd 用户服务常驻，断线自动重连（Windows 上放在 WSL 里跑，Windows 可以直接访问 WSL 监听的 `127.0.0.1`），单元文件见 `deploy/lol-mate-mysql-tunnel.service`：
+
+```bash
+mkdir -p ~/.config/systemd/user
+cp deploy/lol-mate-mysql-tunnel.service ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now lol-mate-mysql-tunnel.service
+systemctl --user status lol-mate-mysql-tunnel.service
+```
+
+前提是本机能免密 `ssh cjq.tencent`（`BatchMode=yes` 不允许交互输密码）。隧道单条查询大约多一个 RTT，批量拉大段数据会比直连慢一些；如果服务器端口本身就限了来源 IP，直连更快。
 
 从旧版 SQLite 升级时，先停掉面板，再执行一次导入（可重复执行，相同主键会覆盖）：
 
