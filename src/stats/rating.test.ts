@@ -2583,14 +2583,14 @@ test('时段统计按天汇总最近 30 天的场次、胜率与评分', () => {
   const lastDay = summary.dimensions.day[29];
   assert.ok(lastDay);
   assert.equal(lastDay.key, '2026-03-08');
-  assert.equal(lastDay.label, '03/08');
+  assert.equal(lastDay.label, '03/08 周日', '按天维度要带上星期几');
   assert.equal(lastDay.games, 1);
   assert.equal(lastDay.wins, 1);
   assert.equal(lastDay.scoreGames, 0);
 
   const mar1 = summary.dimensions.day.find((bucket) => bucket.key === '2026-03-01');
   assert.ok(mar1);
-  assert.equal(mar1.label, '03/01');
+  assert.equal(mar1.label, '03/01 周日');
   assert.equal(mar1.games, 1);
   assert.equal(mar1.wins, 1);
   assert.equal(mar1.avgScore, 80);
@@ -2598,6 +2598,7 @@ test('时段统计按天汇总最近 30 天的场次、胜率与评分', () => {
   // 重开不计入，所以 03/02 只有一场失败
   const mar2 = summary.dimensions.day.find((bucket) => bucket.key === '2026-03-02');
   assert.ok(mar2);
+  assert.equal(mar2.label, '03/02 周一');
   assert.equal(mar2.games, 1);
   assert.equal(mar2.wins, 0);
   assert.equal(mar2.scoreGames, 1);

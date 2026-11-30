@@ -352,8 +352,11 @@ function dateKey(date: Date): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 }
 
+/** 按天维度带上星期几，方便一眼看出工作日和周末的差别 */
 function dayLabel(date: Date): string {
-  return `${pad(date.getMonth() + 1)}/${pad(date.getDate())}`;
+  const weekday = WEEKDAY_LABELS[(date.getDay() + 6) % 7] ?? '';
+  const day = `${pad(date.getMonth() + 1)}/${pad(date.getDate())}`;
+  return weekday ? `${day} ${weekday}` : day;
 }
 
 function weekLabel(start: Date): string {
