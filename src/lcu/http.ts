@@ -25,8 +25,8 @@ export interface LcuRawResponse {
 export class LcuHttp {
   private readonly agent: https.Agent;
   private readonly auth: string;
-  /** 全局并发/频率限制：国服战绩服务对突发请求很敏感 */
-  private readonly maxConcurrent = 4;
+  /** 全局并发/频率限制：选人阶段 5 名队友同时拉战绩，并发调到 6 留一点余量 */
+  private readonly maxConcurrent = 6;
   private readonly minGapMs = 60;
   private running = 0;
   private lastStart = 0;
@@ -36,7 +36,7 @@ export class LcuHttp {
     this.agent = new https.Agent({
       rejectUnauthorized: false,
       keepAlive: true,
-      maxSockets: 4,
+      maxSockets: 6,
     });
     this.auth = `Basic ${Buffer.from(`riot:${conn.password}`).toString('base64')}`;
   }

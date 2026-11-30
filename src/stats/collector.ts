@@ -39,14 +39,14 @@ export interface CollectorOptions {
   recent: number;
   /** 对局详情缓存时长，默认 24 小时（对局数据不会变） */
   gameTtlMs: number;
-  /** 单个玩家的拉取并发 */
+  /** 同时拉取多少名玩家；选人阶段通常正好 5 名队友 */
   concurrency: number;
 }
 
 const DEFAULT_OPTIONS: CollectorOptions = {
   recent: 10,
   gameTtlMs: 24 * 60 * 60_000,
-  concurrency: 3,
+  concurrency: 5,
 };
 
 interface CachedReport {
@@ -1610,7 +1610,7 @@ export class ReportCollector {
       if (!picked.length) return { games: [], latestGameId };
 
       // 列表接口只给概要时（没有 10 人详情），再按 gameId 拉一次详情
-      const detailed = await mapLimit(picked, 4, async (game) => {
+      const detailed = await mapLimit(picked, 5, async (game) => {
         if (hasGameDetail(game)) return game;
         const gameId = toNumber(game.gameId);
         if (!gameId) return null;
