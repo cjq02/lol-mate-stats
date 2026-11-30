@@ -335,6 +335,15 @@ npm run db:backfill-timelines -- --game 9082565891 --force  # 重拉单局
 
 面板启动后也会在后台自动补最近 100 场缺时间线的对局；回填后会同时更新参与者表的挂机时长，历史战绩列表里的逃跑标签会更准。
 
+时间线写入 `match_timelines` 时会先用 gzip 压缩，单场从约 146 KB 降到约 15 KB，读取时自动解压，缓存版本不变、旧存档照样能读。早期存的明文时间线可以跑一次存量压缩（可重复执行，已经压过的会自动跳过）：
+
+```powershell
+npm run db:compress-timelines                  # 压缩全部历史时间线
+npm run db:compress-timelines -- --limit 500   # 只处理前 500 场
+npm run db:compress-timelines -- --dry-run     # 只统计能省多少，不写库
+npm run db:compress-timelines -- --optimize    # 压完重建表，把磁盘空间真正收回来
+```
+
 历史对局的最终装备可以手动回填（默认最近 2000 场缺装备的对局）：
 
 ```powershell

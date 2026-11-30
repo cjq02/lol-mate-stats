@@ -38,6 +38,12 @@ import { classifyPatchDirection, championSectionHtml, parseChampionPatchSection,
 import { premadeSizesByPuuid, premadeSizesFromGames } from './premade.js';
 import { buildLiveTimeline } from './live-timeline.js';
 import { estimateRespawnMs, parseMatchTimeline } from './timeline.js';
+import {
+  decodeTimelinePayload,
+  encodeTimelinePayload,
+  encodeTimelinePayloadAsText,
+  isCompressedTimelinePayload,
+} from './timeline-codec.js';
 import { isNewFinishedGame } from '../watcher.js';
 
 let passed = 0;
@@ -4204,6 +4210,66 @@ test('全体按英雄时每个英雄的出场窗口按一局 10 人折算', () =
   assert.equal(overallAppearanceRange(5), 1, '不足 10 场时至少保留 1 次出场');
   assert.equal(overallAppearanceRange(0), undefined, '全部场次不截取');
   assert.equal(overallAppearanceRange(undefined), undefined);
+});
+
+/** 造一段结构接近真实时间线的 JSON：字段名高度重复，压缩收益和线上一致 */
+function timelinePayloadSample(): string {
+  const lives = Array.from({ length: 120 }, (_, index) => ({
+    startMs: index * 30_000,
+    endMs: index * 30_000 + 25_000,
+    kills: 1,
+    deaths: 0,
+    assists: 2,
+    cs: 120 + index,
+    gold: 900 + index * 10,
+    level: 8 + (index % 5),
+    events: [],
+  }));
+  return JSON.stringify({
+    version: 7,
+    timeline: { gameId: 9082565891, players: [{ puuid: 'x', name: '我', lives }] },
+  });
+}
+
+test('时间线压缩后能原样解回', () => {
+  const json = timelinePayloadSample();
+  const packed = encodeTimelinePayload(json);
+  assert.ok(isCompressedTimelinePayload(packed), '写入的应该是 gzip 二进制');
+  assert.equal(decodeTimelinePayload(packed), json, '解压后必须和原文完全一致');
+});
+
+test('时间线压缩后的体积明显小于明文', () => {
+  const json = timelinePayloadSample();
+  const packed = encodeTimelinePayload(json);
+  const rawBytes = Buffer.byteLength(json, 'utf8');
+  assert.ok(
+    packed.length * 5 < rawBytes,
+    `压缩后应至少小 5 倍：${packed.length} B vs ${rawBytes} B`,
+  );
+});
+
+test('旧版明文时间线仍然可读', () => {
+  const json = timelinePayloadSample();
+  assert.equal(decodeTimelinePayload(json), json, 'LONGTEXT 里的旧明文');
+  assert.equal(
+    decodeTimelinePayload(Buffer.from(json, 'utf8')),
+    json,
+    '列改成 LONGBLOB 后还没压缩的旧行',
+  );
+  assert.equal(isCompressedTimelinePayload(json), false);
+});
+
+test('迁移没跑成时退化的 base64 文本也能读回', () => {
+  const json = timelinePayloadSample();
+  const text = encodeTimelinePayloadAsText(json);
+  assert.ok(text.startsWith('gz:'), '文本形态要带 gz: 前缀');
+  assert.ok(isCompressedTimelinePayload(text), '文本形态同样算已压缩，回填时会跳过');
+  assert.equal(decodeTimelinePayload(text), json);
+});
+
+test('空时间线不会让解码抛错', () => {
+  assert.equal(decodeTimelinePayload(''), '');
+  assert.equal(decodeTimelinePayload(undefined), '');
 });
 
 console.log(`\n${passed} 项测试全部通过`);

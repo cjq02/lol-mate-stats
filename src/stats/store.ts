@@ -7,6 +7,11 @@ import mysql, {
 } from 'mysql2/promise';
 import type { MatchDetail, MatchTimeline } from '../types.js';
 import { logTag } from '../util.js';
+import {
+  decodeTimelinePayload,
+  encodeTimelinePayload,
+  encodeTimelinePayloadAsText,
+} from './timeline-codec.js';
 
 export { DATA_DIR } from '../paths.js';
 
@@ -87,7 +92,7 @@ async function connect(): Promise<Pool | undefined> {
 }
 
 /** 表结构版本：每次新增迁移递增，旧库启动时按顺序补齐 */
-const SCHEMA_VERSION = 7;
+const SCHEMA_VERSION = 9;
 
 interface SchemaMigration {
   version: number;
@@ -103,6 +108,21 @@ async function hasColumn(db: Pool, table: string, column: string): Promise<boole
     [table, column],
   );
   return rows.length > 0;
+}
+
+async function columnDataType(
+  db: Pool,
+  table: string,
+  column: string,
+): Promise<string | undefined> {
+  const [rows] = await db.query<RowDataPacket[]>(
+    `SELECT DATA_TYPE FROM information_schema.COLUMNS
+      WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?
+      LIMIT 1`,
+    [table, column],
+  );
+  const type = rows[0]?.DATA_TYPE;
+  return typeof type === 'string' ? type.toLowerCase() : undefined;
 }
 
 async function hasIndex(db: Pool, table: string, index: string): Promise<boolean> {
@@ -247,6 +267,17 @@ const SCHEMA_MIGRATIONS: SchemaMigration[] = [
           );
         }
       }
+    },
+  },
+  {
+    version: 9,
+    describe: '时间线改为 gzip 二进制存储',
+    up: async (db) => {
+      const type = await columnDataType(db, 'match_timelines', 'payload');
+      if (!type || type.endsWith('blob')) return;
+      // 明文时间线平均 146 KB/场，压缩后约 15 KB，是本项目占用最大的数据
+      logTag('db', '正在把 match_timelines.payload 改成 LONGBLOB，大表需要重建一次');
+      await db.query('ALTER TABLE match_timelines MODIFY payload LONGBLOB NOT NULL');
     },
   },
 ];
@@ -413,7 +444,7 @@ async function ensureSchema(db: Pool): Promise<void> {
     `CREATE TABLE IF NOT EXISTS match_timelines (
        game_id BIGINT UNSIGNED NOT NULL,
        at BIGINT NOT NULL,
-       payload LONGTEXT NOT NULL,
+       payload LONGBLOB NOT NULL,
        PRIMARY KEY (game_id)
      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
   ];
@@ -743,6 +774,30 @@ export async function saveMatchDetail(detail: MatchDetail): Promise<void> {
 /** 对局时间线缓存版本：解析口径变化时递增，旧缓存自动失效 */
 const MATCH_TIMELINE_CACHE_VERSION = 7;
 
+/**
+ * `payload` 是否已经是可以直接写二进制的 LONGBLOB。
+ * 迁移没跑成（例如账号没有 ALTER 权限）时退化成 base64 文本，避免把二进制写进 utf8mb4 字段。
+ */
+let timelinePayloadBinary: boolean | undefined;
+
+async function canStoreBinaryTimeline(db: Pool): Promise<boolean> {
+  if (timelinePayloadBinary !== undefined) return timelinePayloadBinary;
+  try {
+    const type = await columnDataType(db, 'match_timelines', 'payload');
+    timelinePayloadBinary = Boolean(type?.endsWith('blob'));
+  } catch {
+    timelinePayloadBinary = false;
+  }
+  return timelinePayloadBinary;
+}
+
+/** 时间线 payload 现在能不能直接写二进制；压缩工具据此选二进制还是 base64 */
+export async function canStoreBinaryTimelinePayload(): Promise<boolean> {
+  const db = await getDb();
+  if (!db) return false;
+  return canStoreBinaryTimeline(db);
+}
+
 /** 读取已保存的对局时间线（按阵亡切分好的每条命） */
 export async function getSavedMatchTimeline(
   gameId: number,
@@ -756,7 +811,7 @@ export async function getSavedMatchTimeline(
     );
     const row = rows[0];
     if (!row) return undefined;
-    const parsed = JSON.parse(String(row.payload ?? '')) as {
+    const parsed = JSON.parse(decodeTimelinePayload(row.payload)) as {
       version?: number;
       timeline?: MatchTimeline;
     };
@@ -778,15 +833,15 @@ export async function saveMatchTimeline(timeline: MatchTimeline): Promise<boolea
   if (!db || !timeline?.gameId) return false;
   let saved = false;
   try {
+    const json = JSON.stringify({ version: MATCH_TIMELINE_CACHE_VERSION, timeline });
+    const payload = (await canStoreBinaryTimeline(db))
+      ? encodeTimelinePayload(json)
+      : encodeTimelinePayloadAsText(json);
     await db.query<ResultSetHeader>(
       `INSERT INTO match_timelines (game_id, at, payload)
        VALUES (?, ?, ?) AS new
        ON DUPLICATE KEY UPDATE at = new.at, payload = new.payload`,
-      [
-        timeline.gameId,
-        Date.now(),
-        JSON.stringify({ version: MATCH_TIMELINE_CACHE_VERSION, timeline }),
-      ],
+      [timeline.gameId, Date.now(), payload],
     );
     saved = true;
   } catch {

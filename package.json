@@ -23,6 +23,7 @@
     "db:backfill-timelines": "tsx --disable-warning=ExperimentalWarning src/tools/backfill-timelines.ts",
     "db:backfill-items": "tsx --disable-warning=ExperimentalWarning src/tools/backfill-items.ts",
     "db:recompute-scores": "tsx --disable-warning=ExperimentalWarning src/tools/recompute-match-scores.ts",
+    "db:compress-timelines": "tsx --disable-warning=ExperimentalWarning src/tools/compress-timelines.ts",
     "analyze:zhangmeng": "node scripts/analyze-zhangmeng-score.mjs",
     "test": "tsx --disable-warning=ExperimentalWarning src/stats/rating.test.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit"
