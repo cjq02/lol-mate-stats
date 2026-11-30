@@ -297,6 +297,16 @@ const TIME_STATS_VIEW_LABELS = {
 /** 天 / 周 / 月趋势维度：最新在前，胜率视图用场次胜负条 */
 const TIME_STATS_TREND_DIMENSIONS = new Set(['day', 'week', 'month']);
 
+/** 趋势维度默认先渲染多少条，点「加载更早」再追加同样数量 */
+const TIME_STATS_TREND_PAGE = 30;
+
+/** 「加载更早」按钮里的单位 */
+const TIME_STATS_TREND_UNITS = {
+  day: '天',
+  week: '周',
+  month: '个月',
+};
+
 function currentModeLabel() {
   const snapshot = state.snapshot;
   if (snapshot?.queueId && QUEUE_LABELS[snapshot.queueId]) {
@@ -400,6 +410,8 @@ const state = {
   timeStatsView: 'winRate',
   /** 时间统计维度：day / week / month / hour / weekday / position / type */
   timeStatsDimension: TIME_STATS_DEFAULT_DIMENSION,
+  /** 趋势维度当前渲染多少条（点「加载更早」递增） */
+  timeStatsTrendLimit: TIME_STATS_TREND_PAGE,
   timeStatsData: null,
   timeStatsSource: '',
   timeStatsToken: 0,
@@ -6720,6 +6732,17 @@ function timeStatsHighlight(label, period, detail) {
     : '';
 }
 
+/** 趋势维度底部「加载更早」按钮；没有更多时返回空串 */
+function timeStatsMoreHtml(remaining, dimension) {
+  const count = Number(remaining) || 0;
+  if (count <= 0) return '';
+  const unit = TIME_STATS_TREND_UNITS[dimension] ?? '';
+  const step = Math.min(TIME_STATS_TREND_PAGE, count);
+  return `<button class="btn time-stat-more" type="button" data-time-more="1">
+    加载更早的 ${step} ${unit}（还有 ${count} ${unit}）
+  </button>`;
+}
+
 function timeStatsValueRow(valuePct, valueLabel) {
   const width = Math.max(0, Math.min(100, Number(valuePct) || 0));
   return `<div class="time-stat-bar-row">
@@ -6757,7 +6780,14 @@ function timeStatsBars(valuePct, valueLabel, period, maxGames, options = {}) {
   return `<div class="time-stat-bars">${rows.join('')}</div>`;
 }
 
-function renderTimeStatsWinRate(data, modeLabel, dimensionLabel, periods, volumeOnly = false) {
+function renderTimeStatsWinRate(
+  data,
+  modeLabel,
+  dimensionLabel,
+  periods,
+  volumeOnly = false,
+  moreHtml = '',
+) {
   const scoreMeta = data.scoreGames
     ? ` · 均分 ${Number(data.avgScore).toFixed(1)}（${data.scoreGames} 场有评分）`
     : '';
@@ -6829,10 +6859,10 @@ function renderTimeStatsWinRate(data, modeLabel, dimensionLabel, periods, volume
         ${rowState.expanded ? timeStatsRadarPanel(period) : ''}
       </div>`;
     })
-    .join('');
+    .join('') + moreHtml;
 }
 
-function renderTimeStatsScore(data, modeLabel, dimensionLabel, periods) {
+function renderTimeStatsScore(data, modeLabel, dimensionLabel, periods, moreHtml = '') {
   const scoreSummary = data.scoreGames
     ? `均分 ${Number(data.avgScore).toFixed(1)}（${data.scoreGames} 场有评分）`
     : '暂无评分';
@@ -6907,7 +6937,7 @@ function renderTimeStatsScore(data, modeLabel, dimensionLabel, periods) {
         ${rowState.expanded ? timeStatsRadarPanel(period) : ''}
       </div>`;
     })
-    .join('');
+    .join('') + moreHtml;
 }
 
 function renderTimeStats(data, mode = state.timeStatsMode) {
@@ -6937,18 +6967,25 @@ function renderTimeStats(data, mode = state.timeStatsMode) {
   const periods = isTrend
     ? buckets.filter((period) => Number(period.games) > 0)
     : buckets;
-  const ordered = isTrend ? [...periods].reverse() : periods;
+  const limit = Math.max(
+    TIME_STATS_TREND_PAGE,
+    Number(state.timeStatsTrendLimit) || TIME_STATS_TREND_PAGE,
+  );
+  // 最新在前，先只渲染一页，底部给「加载更早」
+  const ordered = isTrend ? [...periods].reverse().slice(0, limit) : periods;
+  const moreHtml = isTrend ? timeStatsMoreHtml(periods.length - ordered.length, dimension) : '';
   if (view === 'score') {
-    renderTimeStatsScore(data, modeLabel, dimensionLabel, ordered);
+    renderTimeStatsScore(data, modeLabel, dimensionLabel, ordered, moreHtml);
     return;
   }
-  renderTimeStatsWinRate(data, modeLabel, dimensionLabel, ordered, isTrend);
+  renderTimeStatsWinRate(data, modeLabel, dimensionLabel, ordered, isTrend, moreHtml);
 }
 
 async function loadTimeStats() {
   const token = (state.timeStatsToken ?? 0) + 1;
   state.timeStatsToken = token;
   state.timeStatsLoading = true;
+  state.timeStatsTrendLimit = TIME_STATS_TREND_PAGE;
   resetTimeStatsRadar();
   const mode = state.timeStatsMode;
   els.timeStatsMeta.textContent = '';
@@ -7121,6 +7158,7 @@ els.timeStatsTabs.addEventListener('click', (event) => {
     const view = viewButton.dataset.timeView;
     if (!TIME_STATS_VIEW_LABELS[view] || view === state.timeStatsView) return;
     state.timeStatsView = view;
+    state.timeStatsTrendLimit = TIME_STATS_TREND_PAGE;
     updateTimeStatsTabs();
     if (state.timeStatsData) {
       renderTimeStats(state.timeStatsData, state.timeStatsMode);
@@ -7141,12 +7179,25 @@ els.timeStatsDimension.addEventListener('change', () => {
   const dimension = els.timeStatsDimension.value;
   if (!TIME_STATS_DIMENSION_LABELS[dimension]) return;
   state.timeStatsDimension = dimension;
+  state.timeStatsTrendLimit = TIME_STATS_TREND_PAGE;
   if (dimension !== 'type') state.timeStatsRadarType = '';
   if (state.timeStatsData) {
     renderTimeStats(state.timeStatsData, state.timeStatsMode);
   }
 });
 els.timeStatsList.addEventListener('click', (event) => {
+  const moreButton = event.target.closest?.('[data-time-more]');
+  if (moreButton) {
+    // 保持当前滚动位置：上面已渲染的内容不变，追加的行出现在按钮前面
+    const scrollTop = els.timeStatsList.scrollTop;
+    state.timeStatsTrendLimit =
+      (Number(state.timeStatsTrendLimit) || TIME_STATS_TREND_PAGE) + TIME_STATS_TREND_PAGE;
+    if (state.timeStatsData) {
+      renderTimeStats(state.timeStatsData, state.timeStatsMode);
+      els.timeStatsList.scrollTop = scrollTop;
+    }
+    return;
+  }
   const championRow = event.target.closest?.('[data-time-type-champion]');
   if (championRow) {
     openTimeStatsChampionMatches(

@@ -2562,7 +2562,7 @@ test('时段统计按本地时间统计时段、星期、周、月、分路和�
   assert.equal(supportType.wins, 0);
 });
 
-test('时段统计按天汇总最近 30 天的场次、胜率与评分', () => {
+test('时段统计按天汇总有对局的日子，胜率与评分正确', () => {
   const at = (month: number, day: number, hour: number, minute = 0) =>
     new Date(2026, month - 1, day, hour, minute).getTime();
   const summary = summarizeTimeStats([
@@ -2573,14 +2573,15 @@ test('时段统计按天汇总最近 30 天的场次、胜率与评分', () => {
   ]);
 
   assert.equal(summary.totalGames, 3);
-  assert.equal(summary.dimensions.day.length, 30);
+  // 只返回有对局的日子，不补空白日；按日期升序
+  assert.equal(summary.dimensions.day.length, 3);
 
   const firstDay = summary.dimensions.day[0];
   assert.ok(firstDay);
-  assert.equal(firstDay.key, '2026-02-07');
-  assert.equal(firstDay.games, 0);
+  assert.equal(firstDay.key, '2026-03-01');
+  assert.equal(firstDay.games, 1);
 
-  const lastDay = summary.dimensions.day[29];
+  const lastDay = summary.dimensions.day[2];
   assert.ok(lastDay);
   assert.equal(lastDay.key, '2026-03-08');
   assert.equal(lastDay.label, '03/08 周日', '按天维度要带上星期几');

@@ -1485,6 +1485,14 @@ body::before {
   font-variant-numeric: tabular-nums;
 }
 
+/* 按天 / 周 / 月底部「加载更早」 */
+.time-stat-more {
+  justify-content: center;
+  width: 100%;
+  margin-top: 2px;
+  color: var(--muted);
+}
+
 .time-stat-main {
   display: flex;
   flex-direction: column;

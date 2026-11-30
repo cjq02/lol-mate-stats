@@ -5,8 +5,7 @@ import { gradeOf } from './rating.js';
 
 /** 时段维度的 bucket 长度（小时） */
 export const TIME_PERIOD_HOURS = 2;
-/** 天 / 周 / 月趋势保留最近多少个 bucket */
-const RECENT_DAY_BUCKETS = 30;
+/** 周 / 月趋势保留最近多少个 bucket（按天维度返回全部有对局的日子） */
 const RECENT_WEEK_BUCKETS = 12;
 const RECENT_MONTH_BUCKETS = 12;
 
@@ -61,7 +60,7 @@ export type TimeStatsDimension =
   | 'type';
 
 export interface TimeStatsDimensions {
-  /** 最近 30 天 */
+  /** 全部有对局的日子，按日期升序 */
   day: TimeStatsBucket[];
   /** 一天内每两小时一段 */
   hour: TimeStatsBucket[];
@@ -369,20 +368,16 @@ function monthKey(date: Date): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}`;
 }
 
-function buildRecentDays(
-  latestTimestamp: number,
+/**
+ * 按天维度返回全部有对局的日子，按日期升序。
+ * 不补没有对局的日子：面板只展示有打的日子，补空档会把几十年的空白也排进列表。
+ */
+function buildDayBuckets(
   bucketsByKey: Map<string, TimeStatsBucket>,
 ): TimeStatsBucket[] {
-  const anchor = new Date(latestTimestamp || Date.now());
-  const startOfDay = new Date(anchor.getFullYear(), anchor.getMonth(), anchor.getDate());
-  const result: TimeStatsBucket[] = [];
-  for (let offset = RECENT_DAY_BUCKETS - 1; offset >= 0; offset -= 1) {
-    const day = new Date(startOfDay);
-    day.setDate(startOfDay.getDate() - offset);
-    const key = dateKey(day);
-    result.push(bucketsByKey.get(key) ?? emptyBucket(key, dayLabel(day)));
-  }
-  return result;
+  return [...bucketsByKey.entries()]
+    .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
+    .map(([, bucket]) => bucket);
 }
 
 function buildRecentWeeks(
@@ -415,7 +410,7 @@ function buildRecentMonths(
 }
 
 /**
- * 按本地时间统计多个维度：最近 30 天、一天内时段、星期、最近 12 周、最近 12 个月。
+ * 按本地时间统计多个维度：全部有对局的日子、一天内时段、星期、最近 12 周、最近 12 个月。
  * 重开对局不计入；坑率按存档里的队友/自己坑与逃跑标签计算。
  */
 export function summarizeTimeStats(games: TimeStatsGame[]): TimeStatsSummary {
@@ -508,7 +503,7 @@ export function summarizeTimeStats(games: TimeStatsGame[]): TimeStatsSummary {
     scoreGames: totalScoreGames,
     avgScore: totalScoreGames ? round1(totalScore / totalScoreGames) : 0,
     dimensions: {
-      day: buildRecentDays(latestTimestamp, dayBuckets).map(finalizeBucket),
+      day: buildDayBuckets(dayBuckets).map(finalizeBucket),
       hour: hourBuckets.map(finalizeBucket),
       weekday: weekdayBuckets.map(finalizeBucket),
       week: buildRecentWeeks(latestTimestamp, weekBuckets).map(finalizeBucket),
