@@ -5,10 +5,6 @@ import { gradeOf } from './rating.js';
 
 /** 时段维度的 bucket 长度（小时） */
 export const TIME_PERIOD_HOURS = 2;
-/** 周 / 月趋势保留最近多少个 bucket（按天维度返回全部有对局的日子） */
-const RECENT_WEEK_BUCKETS = 12;
-const RECENT_MONTH_BUCKETS = 12;
-
 /** 参与统计的最小对局信息 */
 export interface TimeStatsGame {
   gameCreation: number;
@@ -66,9 +62,9 @@ export interface TimeStatsDimensions {
   hour: TimeStatsBucket[];
   /** 周一至周日 */
   weekday: TimeStatsBucket[];
-  /** 最近 12 周 */
+  /** 全部有对局的周，按周一日期升序 */
   week: TimeStatsBucket[];
-  /** 最近 12 个月 */
+  /** 全部有对局的月份，按年月升序 */
   month: TimeStatsBucket[];
   /** 上单 / 打野 / 中单 / ADC / 辅助等位置 */
   position: TimeStatsBucket[];
@@ -369,10 +365,10 @@ function monthKey(date: Date): string {
 }
 
 /**
- * 按天维度返回全部有对局的日子，按日期升序。
- * 不补没有对局的日子：面板只展示有打的日子，补空档会把几十年的空白也排进列表。
+ * 天 / 周 / 月趋势维度返回全部有对局的 bucket，按 key（日期 / 月份）升序。
+ * 不补没有对局的时间段：面板只展示打过的时间，补空档会把几十年的空白也排进列表。
  */
-function buildDayBuckets(
+function buildTrendBuckets(
   bucketsByKey: Map<string, TimeStatsBucket>,
 ): TimeStatsBucket[] {
   return [...bucketsByKey.entries()]
@@ -380,37 +376,8 @@ function buildDayBuckets(
     .map(([, bucket]) => bucket);
 }
 
-function buildRecentWeeks(
-  latestTimestamp: number,
-  bucketsByKey: Map<string, TimeStatsBucket>,
-): TimeStatsBucket[] {
-  const anchor = startOfWeek(new Date(latestTimestamp || Date.now()));
-  const result: TimeStatsBucket[] = [];
-  for (let offset = RECENT_WEEK_BUCKETS - 1; offset >= 0; offset -= 1) {
-    const start = new Date(anchor);
-    start.setDate(anchor.getDate() - offset * 7);
-    const key = dateKey(start);
-    result.push(bucketsByKey.get(key) ?? emptyBucket(key, weekLabel(start)));
-  }
-  return result;
-}
-
-function buildRecentMonths(
-  latestTimestamp: number,
-  bucketsByKey: Map<string, TimeStatsBucket>,
-): TimeStatsBucket[] {
-  const anchor = new Date(latestTimestamp || Date.now());
-  const result: TimeStatsBucket[] = [];
-  for (let offset = RECENT_MONTH_BUCKETS - 1; offset >= 0; offset -= 1) {
-    const start = new Date(anchor.getFullYear(), anchor.getMonth() - offset, 1);
-    const key = monthKey(start);
-    result.push(bucketsByKey.get(key) ?? emptyBucket(key, key));
-  }
-  return result;
-}
-
 /**
- * 按本地时间统计多个维度：全部有对局的日子、一天内时段、星期、最近 12 周、最近 12 个月。
+ * 按本地时间统计多个维度：全部有对局的日子 / 周 / 月、一天内时段、星期。
  * 重开对局不计入；坑率按存档里的队友/自己坑与逃跑标签计算。
  */
 export function summarizeTimeStats(games: TimeStatsGame[]): TimeStatsSummary {
@@ -436,7 +403,6 @@ export function summarizeTimeStats(games: TimeStatsGame[]): TimeStatsSummary {
   let totalWins = 0;
   let totalScoreGames = 0;
   let totalScore = 0;
-  let latestTimestamp = 0;
 
   for (const game of games) {
     const tags = Array.isArray(game.tags) ? game.tags : [];
@@ -453,8 +419,6 @@ export function summarizeTimeStats(games: TimeStatsGame[]): TimeStatsSummary {
     const rawScore = Number(game.score);
     const score =
       Number.isFinite(rawScore) && rawScore > 0 ? Math.min(100, rawScore) : undefined;
-    latestTimestamp = Math.max(latestTimestamp, timestamp);
-
     const hourIndex = Math.min(
       hourBuckets.length - 1,
       Math.max(0, Math.floor(date.getHours() / TIME_PERIOD_HOURS)),
@@ -503,11 +467,11 @@ export function summarizeTimeStats(games: TimeStatsGame[]): TimeStatsSummary {
     scoreGames: totalScoreGames,
     avgScore: totalScoreGames ? round1(totalScore / totalScoreGames) : 0,
     dimensions: {
-      day: buildDayBuckets(dayBuckets).map(finalizeBucket),
+      day: buildTrendBuckets(dayBuckets).map(finalizeBucket),
       hour: hourBuckets.map(finalizeBucket),
       weekday: weekdayBuckets.map(finalizeBucket),
-      week: buildRecentWeeks(latestTimestamp, weekBuckets).map(finalizeBucket),
-      month: buildRecentMonths(latestTimestamp, monthBuckets).map(finalizeBucket),
+      week: buildTrendBuckets(weekBuckets).map(finalizeBucket),
+      month: buildTrendBuckets(monthBuckets).map(finalizeBucket),
       position: positionBuckets.map(finalizeBucket),
       type: typeBuckets.map(finalizeBucket),
     },

@@ -2492,6 +2492,8 @@ test('时段统计按本地时间统计时段、星期、周、月、分路和�
   assert.equal(sunday.games, 1);
   assert.equal(sunday.wins, 0);
 
+  assert.equal(summary.dimensions.week.length, 2, '周维度返回全部有对局的周，不按 12 周截断');
+  assert.equal(summary.dimensions.week[0]?.key, '2026-01-05', '周维度按时间升序');
   const firstWeek = summary.dimensions.week.find((bucket) => bucket.key === '2026-01-05');
   assert.ok(firstWeek);
   assert.equal(firstWeek.label, '01/05-01/11');
@@ -2505,6 +2507,8 @@ test('时段统计按本地时间统计时段、星期、周、月、分路和�
   assert.equal(secondWeek.games, 1);
   assert.equal(secondWeek.wins, 1);
 
+  assert.equal(summary.dimensions.month.length, 2, '月维度返回全部有对局的月，不按 12 个月截断');
+  assert.equal(summary.dimensions.month[0]?.key, '2026-01', '月维度按时间升序');
   const january = summary.dimensions.month.find((bucket) => bucket.key === '2026-01');
   assert.ok(january);
   assert.equal(january.games, 4);
