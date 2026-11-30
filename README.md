@@ -113,6 +113,8 @@ systemctl --user status lol-mate-mysql-tunnel.service
 
 前提是本机能免密 `ssh cjq.tencent`（`BatchMode=yes` 不允许交互输密码）。隧道单条查询大约多一个 RTT，批量拉大段数据会比直连慢一些；如果服务器端口本身就限了来源 IP，直连更快。
 
+换新机器、给第二台电脑接库时，完整步骤（免密登录、WSL / 原生 Windows / macOS 三种常驻方式、`.env` 配置、验证和排错）见 [docs/mysql-tunnel.md](docs/mysql-tunnel.md)。
+
 从旧版 SQLite 升级时，先停掉面板，再执行一次导入（可重复执行，相同主键会覆盖）：
 
 ```powershell
@@ -476,6 +478,11 @@ public/
 ├── index.html
 ├── app.js
 └── style.css
+deploy/
+├── lol-mate-mysql-tunnel.service   SSH 隧道常驻单元（systemd 用户服务）
+└── tunnel-windows.ps1              Windows 原生断线重连脚本
+docs/
+└── mysql-tunnel.md                 另一台机器接入数据库的完整步骤
 ```
 
 ## 常见问题
