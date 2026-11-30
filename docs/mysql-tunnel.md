@@ -99,15 +99,31 @@ schtasks /create /tn "lol-mate-wsl" /sc onlogon /rl highest /tr "wsl.exe -d Ubun
 
 ### 方式 B：Windows 原生（不装 WSL）
 
-用仓库里的 `deploy/tunnel-windows.ps1`，它会在断线后自动重连：
+Windows 上不再需要本项目专用的启动脚本：本机用
+`D:\Me\Git\opencode-go-analysis\deploy\ssh-tunnels.ps1` 统一管理所有项目的转发，
+配置在 `%LOCALAPPDATA%\ssh-tunnels\tunnels.json`：
 
-```powershell
-powershell -ExecutionPolicy Bypass -File D:\me\git\lol-mate-stats\deploy\tunnel-windows.ps1
+```jsonc
+{
+  "hosts": [
+    { "alias": "cjq.tencent", "forwards": [
+        "127.0.0.1:3306:127.0.0.1:3306",    // opencode-go-analysis
+        "127.0.0.1:13306:127.0.0.1:3306"    // 本项目
+    ] }
+  ]
+}
 ```
 
-开机自启：`Win+R` 输入 `shell:startup`，把上面这条命令做成一个 `.bat` 快捷方式放进去。
+一个「登录时」计划任务（任务名 `ssh-tunnels`）拉起它即可，断线自动退避重连，
+新增项目只加一行、保存后自动生效。注册/验证/卸载命令见
+`opencode-go-analysis/docs/second-machine.md` 的「方式 4」。
 
-缺点是窗口要一直开着，关掉窗口隧道就断了。
+确认端口：
+
+```powershell
+Test-NetConnection 127.0.0.1 -Port 13306   # TcpTestSucceeded : True
+Get-Content "$env:LOCALAPPDATA\ssh-tunnels\tunnel.log" -Tail 20
+```
 
 ### 方式 C：macOS / Linux
 

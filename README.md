@@ -90,10 +90,6 @@ LOL_MATE_AI_API_KEY=你的_API_Key
 
 如果 MySQL 只允许本机或内网访问，可以走 SSH 隧道，应用侧只改 `HOST` / `PORT`：
 
-```powershell
-ssh -N -L 13306:127.0.0.1:3306 cjq.tencent
-```
-
 ```dotenv
 LOL_MATE_MYSQL_HOST=127.0.0.1
 LOL_MATE_MYSQL_PORT=13306
@@ -101,7 +97,7 @@ LOL_MATE_MYSQL_PORT=13306
 # LOL_MATE_MYSQL_SSL=1
 ```
 
-隧道建议交给 systemd 用户服务常驻，断线自动重连（Windows 上放在 WSL 里跑，Windows 可以直接访问 WSL 监听的 `127.0.0.1`），单元文件见 `deploy/lol-mate-mysql-tunnel.service`：
+Linux 上隧道交给 systemd 用户服务常驻，断线自动重连（Windows 上放在 WSL 里跑，Windows 可以直接访问 WSL 监听的 `127.0.0.1`），单元文件见 `deploy/lol-mate-mysql-tunnel.service`：
 
 ```bash
 mkdir -p ~/.config/systemd/user
@@ -110,6 +106,11 @@ systemctl --user daemon-reload
 systemctl --user enable --now lol-mate-mysql-tunnel.service
 systemctl --user status lol-mate-mysql-tunnel.service
 ```
+
+Windows 原生（无 WSL / 无管理员）用 `opencode-go-analysis` 仓库里的统一管理器
+`deploy/ssh-tunnels.ps1`：一份 `%LOCALAPPDATA%\ssh-tunnels\tunnels.json` 管理所有项目的
+`-L`（本项目占 `13306`），一个登录时计划任务常驻，详见
+[opencode-go-analysis/docs/second-machine.md](../opencode-go-analysis/docs/second-machine.md) 的「方式 4」。
 
 前提是本机能免密 `ssh cjq.tencent`（`BatchMode=yes` 不允许交互输密码）。隧道单条查询大约多一个 RTT，批量拉大段数据会比直连慢一些；如果服务器端口本身就限了来源 IP，直连更快。
 
@@ -479,8 +480,7 @@ public/
 ├── app.js
 └── style.css
 deploy/
-├── lol-mate-mysql-tunnel.service   SSH 隧道常驻单元（systemd 用户服务）
-└── tunnel-windows.ps1              Windows 原生断线重连脚本
+└── lol-mate-mysql-tunnel.service   SSH 隧道常驻单元（systemd 用户服务；Windows 原生见 docs/mysql-tunnel.md）
 docs/
 └── mysql-tunnel.md                 另一台机器接入数据库的完整步骤
 ```
