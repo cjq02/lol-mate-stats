@@ -82,6 +82,7 @@ const els = {
   championRankingHead: document.getElementById('champion-ranking-head'),
   championRankingMeta: document.getElementById('champion-ranking-meta'),
   championRankingClose: document.getElementById('champion-ranking-close'),
+  championRankingReset: document.getElementById('champion-ranking-reset'),
   timeStats: document.getElementById('time-stats'),
   timeStatsModal: document.getElementById('time-stats-modal'),
   timeStatsTabs: document.getElementById('time-stats-tabs'),
@@ -270,6 +271,24 @@ const CHAMPION_TYPE_FILTER_LABELS = {
   'type-default': '其他',
 };
 
+/** 英雄榜筛选条件本地保存的 key：刷新后恢复上次选择 */
+const CHAMPION_RANKING_PREFS_KEY = 'lol-mate-stats:champion-ranking-prefs';
+
+/** 英雄榜筛选条件默认值：状态初始化和「重置」按钮共用 */
+const CHAMPION_RANKING_DEFAULTS = Object.freeze({
+  championRankingMode: 'ARAM',
+  championRankingSort: 'avg',
+  championRankingSortDir: 'desc',
+  championRankingShowAll: false,
+  championRankingRange: 0,
+  championRankingRangeScope: 'champion',
+  championRankingAllRange: 10000,
+  championRankingAllRangeScope: 'match',
+  championRankingPatch: 'all',
+  championRankingType: 'all',
+  championRankingOverallDelta: false,
+});
+
 /** 全体「近 X 场 + 按英雄」时每个英雄的窗口按一局 10 人折算，和后端保持一致 */
 const OVERALL_APPEARANCE_DIVISOR = 10;
 
@@ -366,33 +385,33 @@ const state = {
   /** 英雄榜加载计时器（setInterval id） */
   championRankingTimer: 0,
   /** 英雄评分排名当前模式：all / SR / ARAM / ARENA */
-  championRankingMode: 'ARAM',
+  championRankingMode: CHAMPION_RANKING_DEFAULTS.championRankingMode,
   /** 英雄评分排名排序：avg / games / winRate / rank / overall* 等 */
-  championRankingSort: 'avg',
+  championRankingSort: CHAMPION_RANKING_DEFAULTS.championRankingSort,
   /** 排序方向：desc 降序 / asc 升序 */
-  championRankingSortDir: 'desc',
+  championRankingSortDir: CHAMPION_RANKING_DEFAULTS.championRankingSortDir,
   championRankingData: [],
   championRankingToken: 0,
   /** 英雄榜是否显示所有英雄（否则只显示我玩过的） */
-  championRankingShowAll: false,
+  championRankingShowAll: CHAMPION_RANKING_DEFAULTS.championRankingShowAll,
   /** 英雄榜我的样本：只统计最近 N 场，0 = 全部 */
-  championRankingRange: 0,
+  championRankingRange: CHAMPION_RANKING_DEFAULTS.championRankingRange,
   /** 我的样本按英雄截取 / 按最近对局截取 */
-  championRankingRangeScope: 'champion',
+  championRankingRangeScope: CHAMPION_RANKING_DEFAULTS.championRankingRangeScope,
   /** 英雄榜全体样本：默认最近 10000 场，0 = 全部 */
-  championRankingAllRange: 10000,
+  championRankingAllRange: CHAMPION_RANKING_DEFAULTS.championRankingAllRange,
   /** 全体样本按对局截取 / 按英雄截取 */
-  championRankingAllRangeScope: 'match',
+  championRankingAllRangeScope: CHAMPION_RANKING_DEFAULTS.championRankingAllRangeScope,
   championRankingTotalGames: 0,
   /** 当前版本官方公告里的英雄加强/削弱，null 表示还没加载过 */
   championPatches: null,
   championPatchesLoading: false,
   /** 英雄榜的版本改动过滤：all / buff / nerf / changed */
-  championRankingPatch: 'all',
+  championRankingPatch: CHAMPION_RANKING_DEFAULTS.championRankingPatch,
   /** 英雄榜的英雄类型过滤：all / type-tank / type-mage 等 */
-  championRankingType: 'all',
+  championRankingType: CHAMPION_RANKING_DEFAULTS.championRankingType,
   /** 全体指标是否按与全部历史的涨跌幅度排序（false = 按当前数值） */
-  championRankingOverallDelta: false,
+  championRankingOverallDelta: CHAMPION_RANKING_DEFAULTS.championRankingOverallDelta,
   /** 英雄榜里展开的单个英雄六角星 */
   championRadarId: 0,
   championRadarName: '',
@@ -6466,8 +6485,92 @@ async function loadChampionRanking() {
   }
 }
 
-function openChampionRanking(options = {}) {
-  if (!options.keepMode) state.championRankingMode = 'ARAM';
+/** 读取本地保存的英雄榜筛选条件，没有存储或解析失败时返回 null */
+function readChampionRankingPrefs() {
+  try {
+    const raw = window.localStorage.getItem(CHAMPION_RANKING_PREFS_KEY);
+    const parsed = raw ? JSON.parse(raw) : null;
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+/** 把当前筛选项写进本地存储；无痕模式下失败也不影响面板 */
+function saveChampionRankingPrefs() {
+  try {
+    window.localStorage.setItem(
+      CHAMPION_RANKING_PREFS_KEY,
+      JSON.stringify({
+        mode: state.championRankingMode,
+        sort: state.championRankingSort,
+        sortDir: state.championRankingSortDir,
+        showAll: state.championRankingShowAll,
+        range: state.championRankingRange,
+        rangeScope: state.championRankingRangeScope,
+        allRange: state.championRankingAllRange,
+        allRangeScope: state.championRankingAllRangeScope,
+        patch: state.championRankingPatch,
+        type: state.championRankingType,
+        overallDelta: state.championRankingOverallDelta,
+      }),
+    );
+  } catch {
+    /* 本地存储不可用时忽略，筛选照常生效 */
+  }
+}
+
+/** 恢复筛选时只接受页签上真实存在的场次范围，避免脏数据带出空列表 */
+function hasChampionRankingRange(selector, datasetKey, value) {
+  if (!els.championRankingRanges) return false;
+  return [...els.championRankingRanges.querySelectorAll(selector)].some(
+    (button) => Number(button.dataset[datasetKey]) === value,
+  );
+}
+
+/** 恢复上次保存的筛选条件，非法值回落到默认 */
+function applyChampionRankingPrefs() {
+  const saved = readChampionRankingPrefs();
+  if (!saved) return;
+  if (CHAMPION_RANKING_MODE_LABELS[saved.mode]) {
+    state.championRankingMode = saved.mode;
+  }
+  if (CHAMPION_RANKING_SORT_LABELS[saved.sort]) {
+    state.championRankingSort = saved.sort;
+  }
+  if (saved.sortDir === 'asc' || saved.sortDir === 'desc') {
+    state.championRankingSortDir = saved.sortDir;
+  }
+  state.championRankingShowAll = Boolean(saved.showAll);
+  const range = Number(saved.range);
+  if (hasChampionRankingRange('[data-ranking-range]', 'rankingRange', range)) {
+    state.championRankingRange = range;
+  }
+  if (saved.rangeScope === 'match' || saved.rangeScope === 'champion') {
+    state.championRankingRangeScope = saved.rangeScope;
+  }
+  const allRange = Number(saved.allRange);
+  if (
+    hasChampionRankingRange('[data-ranking-all-range]', 'rankingAllRange', allRange)
+  ) {
+    state.championRankingAllRange = allRange;
+  }
+  if (saved.allRangeScope === 'match' || saved.allRangeScope === 'champion') {
+    state.championRankingAllRangeScope = saved.allRangeScope;
+  }
+  if (CHAMPION_PATCH_FILTERS.has(saved.patch)) {
+    state.championRankingPatch = saved.patch;
+  }
+  if (CHAMPION_TYPE_FILTER_LABELS[saved.type]) {
+    state.championRankingType = saved.type;
+  }
+  // 「全体」选全部时没有历史基线，幅度排序不可用
+  state.championRankingOverallDelta =
+    Boolean(saved.overallDelta) && state.championRankingAllRange > 0;
+}
+
+/** 把筛选状态同步到英雄榜的控件 */
+function syncChampionRankingControls() {
   if (els.championRankingAll) {
     els.championRankingAll.checked = state.championRankingShowAll;
   }
@@ -6480,6 +6583,24 @@ function openChampionRanking(options = {}) {
   updateChampionRankingTabs();
   updateChampionRankingRanges();
   updateChampionRankingSortHead();
+}
+
+/** 重置英雄榜筛选：恢复默认并清掉本地保存 */
+function resetChampionRankingFilters() {
+  Object.assign(state, CHAMPION_RANKING_DEFAULTS);
+  try {
+    window.localStorage.removeItem(CHAMPION_RANKING_PREFS_KEY);
+  } catch {
+    /* 本地存储不可用时没有需要清理的内容 */
+  }
+  syncChampionRankingControls();
+  void loadChampionRanking();
+}
+
+function openChampionRanking() {
+  // 刷新页面或重新打开都沿用上次保存的筛选条件
+  applyChampionRankingPrefs();
+  syncChampionRankingControls();
   els.championRankingModal.classList.remove('hidden');
   void loadChampionPatches();
   void loadChampionRanking();
@@ -7158,6 +7279,7 @@ els.championRadar.addEventListener('click', (event) => {
 });
 els.championRanking.addEventListener('click', () => void openChampionRanking());
 els.championRankingClose.addEventListener('click', closeChampionRanking);
+els.championRankingReset?.addEventListener('click', resetChampionRankingFilters);
 els.timeStats.addEventListener('click', () => void openTimeStats());
 els.timeStatsClose.addEventListener('click', closeTimeStats);
 els.timeStatsTabs.addEventListener('click', (event) => {
@@ -7235,16 +7357,19 @@ els.championRankingTabs.addEventListener('click', (event) => {
     return;
   }
   state.championRankingMode = mode;
+  saveChampionRankingPrefs();
   updateChampionRankingTabs();
   void loadChampionRanking();
 });
 els.championRankingAll?.addEventListener('change', () => {
   state.championRankingShowAll = Boolean(els.championRankingAll.checked);
+  saveChampionRankingPrefs();
   void loadChampionRanking();
 });
 els.championRankingType?.addEventListener('change', () => {
   const value = els.championRankingType.value;
   state.championRankingType = CHAMPION_TYPE_FILTER_LABELS[value] ? value : 'all';
+  saveChampionRankingPrefs();
   if (state.championRankingData.length) {
     renderChampionRanking(state.championRankingData, state.championRankingMode);
   }
@@ -7252,6 +7377,7 @@ els.championRankingType?.addEventListener('change', () => {
 els.championRankingPatch?.addEventListener('change', () => {
   const value = els.championRankingPatch.value;
   state.championRankingPatch = CHAMPION_PATCH_FILTERS.has(value) ? value : 'all';
+  saveChampionRankingPrefs();
   if (state.championPatches) {
     renderChampionRanking(state.championRankingData, state.championRankingMode);
   } else {
@@ -7264,6 +7390,7 @@ els.championRankingRanges?.addEventListener('click', (event) => {
     const range = Number(myButton.dataset.rankingRange) || 0;
     if (range === state.championRankingRange) return;
     state.championRankingRange = range;
+    saveChampionRankingPrefs();
     updateChampionRankingRanges();
     void loadChampionRanking();
     return;
@@ -7273,6 +7400,7 @@ els.championRankingRanges?.addEventListener('click', (event) => {
   const allRange = Number(allButton.dataset.rankingAllRange) || 0;
   if (allRange === state.championRankingAllRange) return;
   state.championRankingAllRange = allRange;
+  saveChampionRankingPrefs();
   updateChampionRankingRanges();
   void loadChampionRanking();
 });
@@ -7280,6 +7408,7 @@ els.championRankingRangeScope?.addEventListener('change', () => {
   const value = els.championRankingRangeScope.checked ? 'match' : 'champion';
   if (value === state.championRankingRangeScope) return;
   state.championRankingRangeScope = value;
+  saveChampionRankingPrefs();
   els.championRankingRangeScope
     .closest('.range-scope-switch')
     ?.classList.toggle('is-match', value === 'match');
@@ -7289,6 +7418,7 @@ els.championRankingAllRangeScope?.addEventListener('change', () => {
   const value = els.championRankingAllRangeScope.checked ? 'match' : 'champion';
   if (value === state.championRankingAllRangeScope) return;
   state.championRankingAllRangeScope = value;
+  saveChampionRankingPrefs();
   els.championRankingAllRangeScope
     .closest('.range-scope-switch')
     ?.classList.toggle('is-match', value === 'match');
@@ -7298,6 +7428,7 @@ els.championRankingAllRangeScope?.addEventListener('change', () => {
 });
 els.championRankingOverallDelta?.addEventListener('change', () => {
   state.championRankingOverallDelta = Boolean(els.championRankingOverallDelta.checked);
+  saveChampionRankingPrefs();
   els.championRankingOverallDelta
     .closest('.champion-ranking-overall-mode')
     ?.classList.toggle('is-delta', state.championRankingOverallDelta);
@@ -7319,6 +7450,7 @@ els.championRankingHead?.addEventListener('click', (event) => {
       ? 'asc'
       : 'desc';
   }
+  saveChampionRankingPrefs();
   renderChampionRanking(state.championRankingData, state.championRankingMode);
 });
 els.championRankingList.addEventListener('click', (event) => {
@@ -7336,7 +7468,7 @@ els.championRankingList.addEventListener('click', (event) => {
     mode,
     back: () => {
       closeMatches();
-      openChampionRanking({ keepMode: true });
+      openChampionRanking();
     },
   });
 });
