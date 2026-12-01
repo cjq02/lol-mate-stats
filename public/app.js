@@ -6145,6 +6145,8 @@ function renderChampionRanking(champions, mode = state.championRankingMode) {
       const championId = Number(item.championId) || 0;
       const myGames = Number(item.games) || 0;
       const hasMine = myGames > 0;
+      const myWins = Math.min(myGames, Math.max(0, Number(item.wins) || 0));
+      const myLosses = Math.max(0, myGames - myWins);
       const avg = Number(item.avgScore) || 0;
       const prof = Number(item.proficiency) || 0;
       const overall = item.overall ?? null;
@@ -6269,7 +6271,7 @@ function renderChampionRanking(champions, mode = state.championRankingMode) {
           )}">
             ${
               hasMine
-                ? `<span class="champion-rank-self" title="综合熟练度：场次经验 + 胜率、均分、最高分 × 样本置信度">我 <b>${myGames}</b> 场 · 熟练度 <b style="color:${profColor}">${myProf}</b></span>`
+                ? `<span class="champion-rank-self" title="综合熟练度：场次经验 + 胜率、均分、最高分 × 样本置信度">我 <b>${myGames}</b> 场（<b class="champion-rank-win">${myWins}</b>胜<b class="champion-rank-loss">${myLosses}</b>负） · 熟练度 <b style="color:${profColor}">${myProf}</b></span>`
                 : '<span class="champion-rank-self champion-rank-not-played">我还没玩过</span>'
             }
             <span>全体 <b>${overallGames}</b> 场</span>
