@@ -21,6 +21,10 @@ export interface MatchScoreRule {
     taken: number;
     heal: number;
   };
+  /** 本局实际打法与英雄主定位不同：output 表示输出流坦克改按输出位评分 */
+  playstyle?: 'output';
+  /** 打法判定依据，直接展示在评分弹窗 */
+  playstyleReason?: string;
   adjustments?: MatchScoreAdjustment[];
 }
 

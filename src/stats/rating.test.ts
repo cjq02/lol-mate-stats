@@ -12,7 +12,7 @@ import { analyzeGame, detectLane, matchBestTags, parseGameTimeline } from './ana
 import { liveItemIds } from '../lcu/live.js';
 import { buildAnalysisMessages, buildChampSelectAnalysisMessages, buildLiveAnalysisMessages, buildLiveFollowUpMessages } from '../ai.js';
 import { afkParticipantIds, afkScoreboardIndexes, badLevelLabel, badLevelOfScore, gameFlagTags, isRemakeGame, worseBadLevel } from './flags.js';
-import { AFK_IDLE_VETO_SECONDS, AFK_STATIONARY_SECONDS, AFK_SCORE_CAP, AFK_TOTAL_IDLE_SECONDS, PROFILES, capAfkScores, compareBaseline, gameTags, isAfkLike, isAfkLikeRelative, killDeathAdjustments, negativeKdaValue, percentileScores, performanceScore, roleProfileWeights, roleScoreWeights, scoreAdjustments, summarize } from './rating.js';
+import { AFK_IDLE_VETO_SECONDS, AFK_STATIONARY_SECONDS, AFK_SCORE_CAP, AFK_TOTAL_IDLE_SECONDS, PROFILES, capAfkScores, compareBaseline, gameTags, isAfkLike, isAfkLikeRelative, isOutputTankPlaystyle, killDeathAdjustments, negativeKdaValue, percentileScores, performanceScore, resolveMatchRoles, roleProfileWeights, roleScoreWeights, scoreAdjustments, scoreMatch, summarize } from './rating.js';
 import { currentQueueGroup, gameQueueGroup, modeFromQueue, queueGroupName, queueName } from './constants.js';
 import { endOfGameToRawGame } from './eog.js';
 import { matchesGameContext, mergeIncrementalGames } from './collector.js';
@@ -35,6 +35,7 @@ import {
   rankGameScores,
 } from './archive.js';
 import { championRole, championRoleProfile } from './champion-roles.js';
+import type { ChampionClass } from './champion-roles.js';
 import { classifyPatchDirection, championSectionHtml, parseChampionPatchSection, translatePatchLabel } from './patch-notes.js';
 import { premadeSizesByPuuid, premadeSizesFromGames } from './premade.js';
 import { buildLiveTimeline } from './live-timeline.js';
@@ -723,6 +724,94 @@ test('副定位让承伤型战士的评分更高', () => {
   assert.ok(
     withTankSecondary[0]! > fighterOnly[0]!,
     `纯战士=${fighterOnly[0]}，战士+坦克副定位=${withTankSecondary[0]}`,
+  );
+});
+
+test('输出流坦克按输出位评分，承伤型坦克不受影响', () => {
+  // 10 人里最后一位是纯 AP 石头人：输出最高、承伤最低、经济占比也高
+  const base = Array.from({ length: 10 }, (_, index) => ({
+    kda: 1 + index * 0.3,
+    killParticipation: 0.4 + index * 0.03,
+    damageShare: 0.03 + index * 0.03,
+    tankShare: 0.3 - index * 0.02,
+    healShare: 0.05,
+    goldShare: 0.1 + index * 0.015,
+    kills: 5 + index * 3,
+    assists: 10,
+    deaths: 8,
+    teamKills: 80,
+    teamDeaths: 80,
+  }));
+  const inputs = base.map((input, index) => {
+    if (index === 9) {
+      return {
+        ...input,
+        role: 'tank' as const,
+        secondaryRole: 'carry' as const,
+        classes: ['tank', 'mage'] as ChampionClass[],
+      };
+    }
+    if (index === 0) {
+      // 真正的坦克：输出垫底、承伤最高，即使有法系分类也照坦克评
+      return {
+        ...input,
+        role: 'tank' as const,
+        classes: ['tank', 'mage'] as ChampionClass[],
+      };
+    }
+    return { ...input, role: 'carry' as const };
+  });
+
+  const roles = resolveMatchRoles(inputs);
+  assert.equal(roles[9], 'carry', 'AP 石头人应按输出位评分');
+  assert.equal(roles[0], 'tank', '承伤最高的坦克不应被切成输出位');
+
+  const outputScores = percentileScores(inputs);
+  // 纯坦克分类（只有 tank 标签）不会触发输出流，用同一份数据对比
+  const tankScores = percentileScores(
+    inputs.map((input, index) =>
+      index === 9 ? { ...input, classes: ['tank'] as ChampionClass[] } : input,
+    ),
+  );
+  assert.ok(
+    outputScores[9]! - tankScores[9]! > 10,
+    `输出流坦克=${outputScores[9]}，按坦克=${tankScores[9]}`,
+  );
+  assert.equal(outputScores[0], tankScores[0], '其他坦克的评分不应被牵连');
+  assert.equal(
+    scoreMatch(inputs).roles[9],
+    'carry',
+    'scoreMatch 要返回本局实际定位，供评分弹窗使用',
+  );
+});
+
+test('输出流坦克判定：纯坦克分类、伤害或承伤不达标都不触发', () => {
+  const tank = {
+    kda: 4,
+    killParticipation: 0.7,
+    damageShare: 0.3,
+    tankShare: 0.1,
+    healShare: 0.05,
+    goldShare: 0.25,
+    role: 'tank' as const,
+    classes: ['tank', 'mage'] as ChampionClass[],
+  };
+  assert.equal(
+    isOutputTankPlaystyle(tank, 0.9, 0.1),
+    true,
+    '伤害前 20%、承伤后 25% 应触发',
+  );
+  assert.equal(
+    isOutputTankPlaystyle({ ...tank, classes: ['tank'] }, 0.9, 0.1),
+    false,
+    '没有输出类官方分类的纯坦克不触发',
+  );
+  assert.equal(isOutputTankPlaystyle(tank, 0.7, 0.1), false, '伤害没进前 20% 不触发');
+  assert.equal(isOutputTankPlaystyle(tank, 0.9, 0.3), false, '承伤没掉到后 25% 不触发');
+  assert.equal(
+    isOutputTankPlaystyle({ ...tank, goldShare: 0.15 }, 0.9, 0.1),
+    false,
+    '经济占比不够说明没吃输出位资源',
   );
 });
 

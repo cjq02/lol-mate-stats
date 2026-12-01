@@ -8,10 +8,11 @@ import type {
   TimelineSegment,
 } from '../types.js';
 import type { ChampionSummary } from '../lcu/api.js';
+import type { ChampionRole } from './champion-roles.js';
 import { toNumber } from '../util.js';
 import { queueName } from './constants.js';
 import { championRoleProfile } from './champion-roles.js';
-import { gameTags, percentileScores } from './rating.js';
+import { gameTags, scoreMatch } from './rating.js';
 
 export interface IdentityKey {
   puuid?: string;
@@ -347,18 +348,24 @@ function analyzeBase(
   };
 }
 
-/** 按本局所有参与者计算 0–100 的单场评分 */
-export function computeMatchScores(
+export interface MatchScoreResult {
+  scores: Map<number, number>;
+  /** 本局实际采用的评分定位；输出流坦克为 carry */
+  roles: Map<number, ChampionRole>;
+}
+
+/** 按本局所有参与者计算 0–100 的单场评分和实际评分定位 */
+export function computeMatchScoreResult(
   game: RawGame,
   championMap: Map<number, ChampionSummary>,
-): Map<number, number> {
+): MatchScoreResult {
   const entries: Array<{ participant: RawParticipant; base: BaseAnalysis }> = [];
   for (const participant of game.participants ?? []) {
     const base = analyzeBase(game, participant, championMap);
     if (base) entries.push({ participant, base });
   }
-  const scores = percentileScores(
-    entries.map(({ participant, base }) => {
+  const computed = scoreMatch(
+    entries.map(({ base }) => {
       const profile = championRoleProfile(base.championId);
       return {
         kda: base.kdaRaw,
@@ -378,11 +385,21 @@ export function computeMatchScores(
       };
     }),
   );
-  const result = new Map<number, number>();
+  const scores = new Map<number, number>();
+  const roles = new Map<number, ChampionRole>();
   entries.forEach(({ base }, index) => {
-    result.set(base.participantId, scores[index] ?? 0);
+    scores.set(base.participantId, computed.scores[index] ?? 0);
+    roles.set(base.participantId, computed.roles[index] ?? 'default');
   });
-  return result;
+  return { scores, roles };
+}
+
+/** 按本局所有参与者计算 0–100 的单场评分 */
+export function computeMatchScores(
+  game: RawGame,
+  championMap: Map<number, ChampionSummary>,
+): Map<number, number> {
+  return computeMatchScoreResult(game, championMap).scores;
 }
 
 /**

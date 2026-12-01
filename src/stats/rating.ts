@@ -440,6 +440,84 @@ function percentileRank(values: number[], value: number): number {
   return (below + Math.max(0, equal - 1) / 2) / Math.max(1, sorted.length - 1);
 }
 
+/** 官方分类里能走输出路线的类型；纯坦克不参与输出流判定 */
+const DAMAGE_CLASSES: readonly ChampionClass[] = ['mage', 'marksman', 'assassin', 'fighter'];
+
+/** 输出流坦克：伤害占比进入本局前 20% */
+export const OUTPUT_TANK_MIN_DAMAGE_PERCENTILE = 0.8;
+/** 输出流坦克：承伤占比掉到本局后 25% */
+export const OUTPUT_TANK_MAX_TAKEN_PERCENTILE = 0.25;
+/** 输出流坦克：经济占比达到这个水平，说明吃的是输出位资源 */
+export const OUTPUT_TANK_MIN_GOLD_SHARE = 0.2;
+
+/**
+ * 输出流坦克判定：英雄官方分类含输出类，且本局伤害靠前、承伤靠后、经济占比够高。
+ * 典型例子是纯 AP 石头人：伤害全队第一、承伤全场最低，按坦克模板会丢掉近四成权重。
+ * 只看英雄主定位会把这类局按坦克评，输出再高也体现不出来。
+ */
+export function isOutputTankPlaystyle(
+  input: MatchPercentileInput,
+  damagePercentile: number,
+  takenPercentile: number,
+): boolean {
+  if ((input.role ?? 'default') !== 'tank') return false;
+  const classes = input.classes ?? [];
+  if (!classes.some((cls) => DAMAGE_CLASSES.includes(cls))) return false;
+  return (
+    damagePercentile >= OUTPUT_TANK_MIN_DAMAGE_PERCENTILE &&
+    takenPercentile <= OUTPUT_TANK_MAX_TAKEN_PERCENTILE &&
+    (Number(input.goldShare) || 0) >= OUTPUT_TANK_MIN_GOLD_SHARE
+  );
+}
+
+/**
+ * 本局实际采用的评分定位：输出流坦克临时切到 carry。
+ * 返回顺序和输入一致，调用方可以用它生成评分弹窗。
+ */
+export function resolveMatchRoles(inputs: MatchPercentileInput[]): ChampionRole[] {
+  const damageValues = inputs.map((input) => input.damageShare);
+  const takenValues = inputs.map((input) => input.tankShare);
+  return inputs.map((input) => {
+    const outputTank = isOutputTankPlaystyle(
+      input,
+      percentileRank(damageValues, input.damageShare),
+      percentileRank(takenValues, input.tankShare),
+    );
+    return outputTank ? 'carry' : input.role ?? 'default';
+  });
+}
+
+/** 把输出流坦克的输入改成输出位；其余输入原样返回 */
+function applyOutputTankRoles(inputs: MatchPercentileInput[]): MatchPercentileInput[] {
+  const roles = resolveMatchRoles(inputs);
+  return inputs.map((input, index) => {
+    if ((roles[index] ?? 'default') !== 'carry') return input;
+    if ((input.role ?? 'default') === 'carry') return input;
+    return { ...input, role: 'carry', secondaryRole: undefined };
+  });
+}
+
+export interface MatchScoreComputation {
+  scores: number[];
+  /** 本局实际采用的评分定位（输出流坦克为 carry） */
+  roles: ChampionRole[];
+}
+
+/** 一次算完评分和实际定位，避免调用方重复判定 */
+export function scoreMatch(inputs: MatchPercentileInput[]): MatchScoreComputation {
+  if (!inputs.length) return { scores: [], roles: [] };
+  const effective = applyOutputTankRoles(inputs);
+  return {
+    scores: scoreWithWeights(effective, (input) =>
+      roleProfileWeights({
+        primary: input.role ?? 'default',
+        secondary: input.secondaryRole,
+      }),
+    ),
+    roles: effective.map((input) => input.role ?? 'default'),
+  };
+}
+
 /**
  * 单场评分：按本局 10 名玩家的 KDA / 参团 / 输出 / 承伤 / 治疗百分位加权。
  * 权重来自 40 个掌盟评分样本的拟合结果，直接得到绝对分（掌盟 0–20 × 5）；
@@ -536,14 +614,9 @@ function scoreWithWeights(
   });
 }
 
-/** 按英雄主/副定位选择权重 */
+/** 按英雄主/副定位选择权重；输出流坦克本局改用输出位模板 */
 export function percentileScores(inputs: MatchPercentileInput[]): number[] {
-  return scoreWithWeights(inputs, (input) =>
-    roleProfileWeights({
-      primary: input.role ?? 'default',
-      secondary: input.secondaryRole,
-    }),
-  );
+  return scoreMatch(inputs).scores;
 }
 
 /** 旧版全局权重：用于分阶段回滚/对比（不应用短板减分和加减分） */

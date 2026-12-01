@@ -31,7 +31,13 @@ import { ClientNotFoundError, discoverConnection } from './lcu/discover.js';
 import { fetchEdgeMatchHistory, findEdgeUrl } from './lcu/edge.js';
 import { openEventStream } from './lcu/events.js';
 import { fetchLiveGame, liveMembersOf, sameLiveName } from './lcu/live.js';
-import { analyzeParticipant, computeMatchScores, detectLane, matchBestTags } from './stats/analyze.js';
+import {
+  analyzeParticipant,
+  computeMatchScoreResult,
+  computeMatchScores,
+  detectLane,
+  matchBestTags,
+} from './stats/analyze.js';
 import { ReportCollector } from './stats/collector.js';
 import { analyzeGame } from './stats/analyze.js';
 import {
@@ -803,7 +809,8 @@ export class LiveSource implements DataSource {
     const selfParticipantId = selfParticipant
       ? toNumber(selfParticipant.participantId)
       : undefined;
-    const rawScores = computeMatchScores(game, championMap);
+    const scoreResult = computeMatchScoreResult(game, championMap);
+    const rawScores = scoreResult.scores;
     const afkIds = afkParticipantIds(game, championMap, rawScores, timeline);
     const scoreMap = capAfkScores(rawScores, afkIds);
     const remake = isRemakeGame(game);
@@ -888,7 +895,12 @@ export class LiveSource implements DataSource {
             ]
           : tags;
         const roleProfile = championRoleProfile(championId);
-        const scoreWeights = roleProfileWeights(roleProfile);
+        // 输出流坦克本局按输出位评分，和 computeMatchScoreResult 的判定保持一致
+        const effectiveRole = scoreResult.roles.get(participantId) ?? roleProfile.primary;
+        const outputPlaystyle = roleProfile.primary === 'tank' && effectiveRole === 'carry';
+        const scoreWeights = roleProfileWeights(
+          outputPlaystyle ? { primary: 'carry' } : roleProfile,
+        );
         const teamGold = teamGoldById.get(toNumber(participant.teamId)) ?? 0;
         const goldShare = teamGold > 0 ? toNumber(stats.goldEarned) / teamGold : 0;
         const economyAdjustments =
@@ -905,7 +917,7 @@ export class LiveSource implements DataSource {
                 deaths: analyzed.deaths,
                 teamKills: teamKillsById.get(toNumber(participant.teamId)) ?? 0,
                 teamDeaths: teamDeathsById.get(toNumber(participant.teamId)) ?? 0,
-                role: roleProfile.primary,
+                role: effectiveRole,
                 classes: roleProfile.classes,
               })
             : [];
@@ -957,10 +969,20 @@ export class LiveSource implements DataSource {
           score: analyzed?.score,
           grade: analyzed ? gradeOf(analyzed.score) : undefined,
           scoreRule: {
-            primary: roleProfile.primary,
-            secondary: roleProfile.secondary,
+            primary: effectiveRole,
+            secondary: outputPlaystyle ? undefined : roleProfile.secondary,
             classes: roleProfile.classes,
             weights: scoreWeights,
+            ...(outputPlaystyle
+              ? {
+                  playstyle: 'output' as const,
+                  playstyleReason: `本局伤害占比 ${Math.round(
+                    (analyzed?.damageShare ?? 0) * 100,
+                  )}%、承伤占比 ${Math.round(
+                    (analyzed?.tankShare ?? 0) * 100,
+                  )}%，按输出位评分`,
+                }
+              : {}),
             ...(adjustments.length ? { adjustments } : {}),
           },
           damageShare: analyzed?.damageShare,
