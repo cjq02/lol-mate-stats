@@ -600,6 +600,11 @@ function scoreTipHtml(payload) {
   const grade = payload.grade
     ? `<span class="score-tip-grade">${escapeHtml(payload.grade)}</span>`
     : '';
+  const playstyleNote = payload.playstyleReason
+    ? `<span class="score-tip-playstyle">${escapeHtml(
+        String(payload.playstyleReason),
+      )}</span><br />`
+    : '';
   const adjustments = Array.isArray(payload.adjustments) ? payload.adjustments : [];
   const adjustmentHtml = adjustments.length
     ? `<div class="score-tip-adjust">${adjustments
@@ -619,6 +624,7 @@ function scoreTipHtml(payload) {
     ${adjustmentHtml}
     <div class="score-tip-bars">${rows}</div>
     <div class="score-tip-note">
+      ${playstyleNote}
       按本局 10 人的 KDA / 参团 / 输出 / 承伤 / 治疗百分位加权，主副定位按 7:3 混合。<br />
       输出位承伤低于本局中位时按中位计算，不会因为少挨打被扣分。<br />
       短板扣分：参团 + ${deficit}双低 -6；核心指标 2 项后 20% -4、3 项 -8；极端局封顶 12。

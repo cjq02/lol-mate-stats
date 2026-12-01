@@ -3199,6 +3199,11 @@ button.type-radar-champion-row:focus-visible {
   color: var(--muted-2);
 }
 
+/* 输出流坦克：本局按输出位评分的判定依据 */
+.score-tip-playstyle {
+  color: var(--gold);
+}
+
 /* 英雄头像/装备的点击说明 */
 .info-tip {
   position: fixed;
