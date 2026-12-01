@@ -3678,16 +3678,18 @@ function updateMatchesRangeTabs(visible) {
 async function fillMatchRange() {
   const range = state.matchesRange;
   if (!range || state.matchesRangeLoading) return;
+  // 汇总要拿「后 N 场」当对比基线，所以我的战绩多加载一倍；其他玩家的列表不需要
+  const target = state.playerMatches ? range : range * 2;
   const token = state.matchesRangeToken + 1;
   state.matchesRangeToken = token;
   state.matchesRangeLoading = true;
   try {
-    for (let guard = 0; guard < 20; guard += 1) {
+    for (let guard = 0; guard < 32; guard += 1) {
       if (token !== state.matchesRangeToken) break;
 
       const page = state.playerMatches;
       if (page) {
-        if (page.games.length >= range) break;
+        if (page.games.length >= target) break;
         if (page.archiveLoading) break;
         const remaining = Math.max(0, page.total - page.offset);
         if (page.archiveReady && remaining === 0) break;
@@ -3697,11 +3699,11 @@ async function fillMatchRange() {
         continue;
       }
 
-      if (filteredMyGames().length >= range) break;
+      if (filteredMyGames().length >= target) break;
       const hasMore = !state.lcuExhausted || state.archiveTotal > state.archiveLoaded;
       if (!hasMore) break;
+      // 列表已经显示满 N 场时没有「加载更早」按钮，后台继续翻页拿对比基线
       const button = els.matchesList.querySelector('[data-action="archive-more"]');
-      if (!button) break;
       const before = state.myGames.length;
       await loadMoreArchive(button);
       if (state.myGames.length <= before) break;
@@ -3822,7 +3824,25 @@ function scoreBandsHtml(summary) {
   </div>`;
 }
 
-function renderMatchesSummary(games) {
+/** 汇总里的增减箭头：percent 时按百分点显示，inverse 表示数值越小越好 */
+function summaryDeltaHtml(current, base, options = {}) {
+  const { percent = false, digits = 1, inverse = false, title = '' } = options;
+  if (current === null || current === undefined) return '';
+  if (base === null || base === undefined) return '';
+  const currentValue = Number(current);
+  const baseValue = Number(base);
+  if (!Number.isFinite(currentValue) || !Number.isFinite(baseValue)) return '';
+  const delta = (currentValue - baseValue) * (percent ? 100 : 1);
+  // 按显示精度四舍五入后为 0 的变化不显示，避免整排都是 ±0
+  if (Math.abs(delta) < 0.5 * 10 ** -digits) return '';
+  const better = inverse ? delta < 0 : delta > 0;
+  const arrow = delta > 0 ? '↑+' : '↓-';
+  return `<em class="summary-delta ${better ? 'is-better' : 'is-worse'}" title="${escapeHtml(
+    title,
+  )}">${arrow}${Math.abs(delta).toFixed(digits)}${percent ? '%' : ''}</em>`;
+}
+
+function renderMatchesSummary(games, baseline = null) {
   if (!els.matchesSummary) return;
   const summary = matchListSummary(games);
   if (!summary) {
@@ -3831,10 +3851,45 @@ function renderMatchesSummary(games) {
     return;
   }
 
+  // 基线是紧接着当前范围的「后 N 场」，没有更早的对局时不显示箭头
+  const base = baseline && Number(baseline.games) > 0 ? baseline : null;
+  const baseGames = base ? base.games : 0;
   const winRate = summary.record.winRate;
   const winTone = winRate === null ? '' : winRate >= 0.5 ? ' win' : ' loss';
   const scoreColor =
     summary.avgScore === null ? '' : ` style="color:${ratingColor(summary.avgScore, null)}"`;
+  const winDelta = summaryDeltaHtml(winRate, base?.record?.winRate, {
+    percent: true,
+    title: base ? `对比后 ${baseGames} 场：${winRatePct(base.record.winRate)}` : '',
+  });
+  const scoreDelta = summaryDeltaHtml(summary.avgScore, base?.avgScore, {
+    title: base ? `对比后 ${baseGames} 场：均分 ${summaryScore(base.avgScore)}` : '',
+  });
+  const rankDelta = summaryDeltaHtml(summary.avgRank, base?.avgRank, {
+    inverse: true,
+    title:
+      base && base.avgRank !== null
+        ? `对比后 ${baseGames} 场：第 ${base.avgRank.toFixed(1)} 名`
+        : '',
+  });
+  const mvpRate = summary.games ? summary.mvp / summary.games : null;
+  const svpRate = summary.games ? summary.svp / summary.games : null;
+  const badRate = summary.games ? summary.bad / summary.games : null;
+  const baseMvpRate = base ? base.mvp / baseGames : null;
+  const baseSvpRate = base ? base.svp / baseGames : null;
+  const baseBadRate = base ? base.bad / baseGames : null;
+  const mvpDelta = summaryDeltaHtml(mvpRate, baseMvpRate, {
+    percent: true,
+    title: base ? `对比后 ${baseGames} 场：MVP 率 ${pct(baseMvpRate, 1)}` : '',
+  });
+  const svpDelta = summaryDeltaHtml(svpRate, baseSvpRate, {
+    percent: true,
+    title: base ? `对比后 ${baseGames} 场：SVP 率 ${pct(baseSvpRate, 1)}` : '',
+  });
+  const badDelta = summaryDeltaHtml(badRate, baseBadRate, {
+    percent: true,
+    title: base ? `对比后 ${baseGames} 场：坑率 ${pct(baseBadRate, 1)}` : '',
+  });
   const scoreSub =
     summary.best === null
       ? '暂无评分'
@@ -3853,31 +3908,31 @@ function renderMatchesSummary(games) {
     </div>`,
     `<div class="summary-cell">
       <span class="summary-label">胜率</span>
-      <b class="summary-value${winTone}">${winRatePct(winRate)}</b>
+      <b class="summary-value${winTone}">${winRatePct(winRate)}${winDelta}</b>
       <span class="summary-sub">${summary.record.wins}胜${summary.record.losses}负</span>
     </div>`,
     `<div class="summary-cell">
       <span class="summary-label">平均评分</span>
       <b class="summary-value"${scoreColor}>${
         summary.avgScore === null ? '-' : summary.avgScore.toFixed(1)
-      }</b>
+      }${scoreDelta}</b>
       <span class="summary-sub">${scoreSub}</span>
     </div>`,
     `<div class="summary-cell">
       <span class="summary-label">平均排名</span>
       <b class="summary-value">${
         summary.avgRank === null ? '-' : `第 ${summary.avgRank.toFixed(1)} 名`
-      }</b>
+      }${rankDelta}</b>
       <span class="summary-sub">${rankSub}</span>
     </div>`,
     `<div class="summary-cell">
       <span class="summary-label">MVP / SVP</span>
-      <b class="summary-value">${summary.mvp} / ${summary.svp}</b>
+      <b class="summary-value">${summary.mvp} / ${summary.svp}${mvpDelta}${svpDelta}</b>
       <span class="summary-sub">最佳次数</span>
     </div>`,
     `<div class="summary-cell">
       <span class="summary-label">坑场次</span>
-      <b class="summary-value${summary.bad ? ' loss' : ''}">${summary.bad}</b>
+      <b class="summary-value${summary.bad ? ' loss' : ''}">${summary.bad}${badDelta}</b>
       <span class="summary-sub">${summary.afk ? `逃跑 ${summary.afk} 场` : '无逃跑'}</span>
     </div>`,
   ];
@@ -3887,7 +3942,7 @@ function renderMatchesSummary(games) {
   els.matchesSummary.classList.remove('hidden');
 }
 
-function renderMatchesView(games, title, showScore) {
+function renderMatchesView(games, title, showScore, baseline = null) {
   stopLoadingTimer();
   setMatchProgress('');
   state.matchDetail = null;
@@ -3904,7 +3959,7 @@ function renderMatchesView(games, title, showScore) {
   els.matchesTitle.textContent = title;
   renderChampionMatchRadar();
   updateMatchesRangeTabs(games.length > 0);
-  renderMatchesSummary(showScore ? games : []);
+  renderMatchesSummary(showScore ? games : [], baseline);
   els.matchesList.className = 'match-list';
   els.matchesList.innerHTML = games.length
     ? games.map((game) => matchRow(game, showScore)).join('')
@@ -4369,7 +4424,14 @@ function updateMyMatchesTabs(visible) {
 }
 
 function renderMyMatches() {
-  const games = applyMatchRange(filteredMyGames());
+  const filtered = filteredMyGames();
+  const games = applyMatchRange(filtered);
+  // 汇总的对比基线：紧接着当前范围的「后 N 场」；选「全部」时没有更早的区间
+  const windowSize = state.matchesRange;
+  const baseline =
+    windowSize > 0
+      ? matchListSummary(filtered.slice(windowSize, windowSize * 2))
+      : null;
   const filter = state.championFilter;
   const subLabel =
     !filter && state.myMatchesMode === 'SR' && state.myMatchesSrMode !== 'all'
@@ -4391,6 +4453,7 @@ function renderMyMatches() {
       ? `${championFilterTitle(filter)}${count}${stats}`
       : `我的战绩${subLabel ? ` · ${subLabel}` : ''}${count}${stats}`,
     true,
+    baseline,
   );
   updateMyMatchesTabs(!filter);
   els.matchesList.scrollTop = scrollTop;
@@ -4438,11 +4501,14 @@ function renderMyMatches() {
   }
 }
 
+/** 继续读取更早的战绩；button 可省略（后台补对比基线时没有按钮） */
 async function loadMoreArchive(button) {
   if (state.archiveLoading) return;
   state.archiveLoading = true;
-  button.disabled = true;
-  button.textContent = '正在读取更早的战绩…';
+  if (button) {
+    button.disabled = true;
+    button.textContent = '正在读取更早的战绩…';
+  }
   try {
     const knownIds = new Set(state.myGames.map((game) => String(game.gameId)));
     const archiveFilter = myMatchesArchiveFilter();
@@ -4543,8 +4609,10 @@ async function loadMoreArchive(button) {
     }`;
     els.notice.classList.remove('hidden');
     setTimeout(() => els.notice.classList.add('hidden'), 8000);
-    button.disabled = false;
-    button.textContent = '加载更早的战绩';
+    if (button) {
+      button.disabled = false;
+      button.textContent = '加载更早的战绩';
+    }
   } finally {
     state.archiveLoading = false;
   }
