@@ -2963,6 +2963,24 @@ button.type-radar-champion-row:focus-visible {
   text-overflow: ellipsis;
 }
 
+/* 汇总里「对比后 N 场」的增减箭头 */
+.summary-delta {
+  margin-left: 4px;
+  font-size: 10px;
+  font-style: normal;
+  font-weight: 700;
+  letter-spacing: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.summary-delta.is-better {
+  color: var(--win);
+}
+
+.summary-delta.is-worse {
+  color: var(--loss);
+}
+
 /* 评分分段：分段长条 + 每段场次/百分比 */
 .score-bands {
   margin-top: 10px;
