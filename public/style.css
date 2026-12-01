@@ -1296,6 +1296,15 @@ body::before {
   font-weight: 800;
 }
 
+/* 英雄榜行内胜负数：胜绿负红，和右侧胜率配色保持一致 */
+.champion-rank-self .champion-rank-win {
+  color: var(--win);
+}
+
+.champion-rank-self .champion-rank-loss {
+  color: var(--loss);
+}
+
 .champion-rank-overall-line .champion-rank-self + span {
   padding-left: 8px;
   border-left: 1px solid rgba(126, 163, 255, 0.18);
