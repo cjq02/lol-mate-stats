@@ -93,7 +93,8 @@ import {
   scoreAdjustments,
 } from './stats/rating.js';
 import { championRoleProfile } from './stats/champion-roles.js';
-import { premadeSizesByPuuid } from './stats/premade.js';
+import { premadeSizesByPuuid, premadeSizesFromGames } from './stats/premade.js';
+import { detectSurrenderWarning, surrenderRiskOf } from './stats/surrender.js';
 import { buildLiveTimeline, type LiveTimelineSample } from './stats/live-timeline.js';
 import { parseMatchTimeline } from './stats/timeline.js';
 import { backfillTimelines } from './stats/timeline-backfill.js';
@@ -1886,6 +1887,8 @@ export class LiveSource implements DataSource {
           .filter((id) => Number.isFinite(id) && id > 0),
       );
       const applyPremade = (list: PlayerReport[]) => {
+        // 单排时被匹配到的开黑小队不在自己的大厅里，用近期同队同局补一组
+        const historyPremade = premadeSizesFromGames(list);
         for (const report of list) {
           const inParty =
             partySize >= 2 &&
@@ -1897,9 +1900,16 @@ export class LiveSource implements DataSource {
             report.premadeSize = partySize;
             report.premadeSource = 'session';
           } else {
-            delete report.premadeSize;
-            delete report.premadeSource;
+            const size = report.puuid ? historyPremade.get(report.puuid) : undefined;
+            if (size && size >= 2) {
+              report.premadeSize = size;
+              report.premadeSource = 'history';
+            } else {
+              delete report.premadeSize;
+              delete report.premadeSource;
+            }
           }
+          report.surrenderRisk = surrenderRiskOf(report);
         }
       };
       const reports = await collector.collect(
@@ -1916,6 +1926,10 @@ export class LiveSource implements DataSource {
               players: partial,
               collecting: partial.some((player) => player.loading),
               localPlayer: this.localPlayerFrom(session, partial),
+              surrenderWarning: detectSurrenderWarning(
+                partial,
+                this.localPlayerFrom(session, partial),
+              ),
             },
             true,
           );
@@ -1925,12 +1939,14 @@ export class LiveSource implements DataSource {
 
       applyPremade(reports);
       this.lastCollectAt = Date.now();
+      const localPlayer = this.localPlayerFrom(session, reports);
       this.patch(
         {
           players: reports,
           collecting: false,
           message: undefined,
-          localPlayer: this.localPlayerFrom(session, reports),
+          localPlayer,
+          surrenderWarning: detectSurrenderWarning(reports, localPlayer),
         },
         true,
       );

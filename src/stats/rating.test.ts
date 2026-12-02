@@ -5,6 +5,7 @@ import type {
   Lane,
   MatchDetail,
   MatchTimeline,
+  PlayerReport,
   RawGame,
   Snapshot,
 } from '../types.js';
@@ -38,6 +39,12 @@ import { championRole, championRoleProfile } from './champion-roles.js';
 import type { ChampionClass } from './champion-roles.js';
 import { classifyPatchDirection, championSectionHtml, parseChampionPatchSection, translatePatchLabel } from './patch-notes.js';
 import { premadeSizesByPuuid, premadeSizesFromGames } from './premade.js';
+import {
+  detectSurrenderWarning,
+  gameSurrenderInfo,
+  isSurrenderSuspect,
+  surrenderRiskOf,
+} from './surrender.js';
 import { buildLiveTimeline } from './live-timeline.js';
 import { estimateRespawnMs, parseMatchTimeline } from './timeline.js';
 import {
@@ -80,6 +87,8 @@ interface GameOverrides {
   heal?: number;
   timeline?: GameTimeline;
   score?: number;
+  surrendered?: boolean;
+  aheadAtSurrender?: boolean;
 }
 
 function makeGame(index: number, lane: Lane, overrides: GameOverrides = {}): AnalyzedGame {
@@ -140,6 +149,8 @@ function makeGame(index: number, lane: Lane, overrides: GameOverrides = {}): Ana
       ),
     tags: [],
     timeline: overrides.timeline,
+    surrendered: overrides.surrendered,
+    aheadAtSurrender: overrides.aheadAtSurrender,
   };
 }
 
@@ -1656,8 +1667,22 @@ test('选人阶段 AI 提示词包含替补席、开黑和模式限制', () => {
         isEnemy: false,
         rating: 48,
         labels: [],
+        surrenderRisk: {
+          games: 10,
+          losses: 8,
+          surrenderLosses: 3,
+          aheadSurrenders: 3,
+          lossStreak: 4,
+          surrenderRatio: 0.375,
+        },
       },
     ],
+    surrenderWarning: {
+      level: 'high',
+      title: '警惕：队友近期多次「优势投降」',
+      detail: '队友最近 10 场里有 3 场在领先时主动投降，当前 4 连败',
+      suspects: [],
+    },
   } as unknown as Snapshot;
   const text = buildChampSelectAnalysisMessages(snapshot)
     .map((message) => message.content)
@@ -1671,6 +1696,9 @@ test('选人阶段 AI 提示词包含替补席、开黑和模式限制', () => {
   assert.ok(text.includes('全部历史 48% / 评分 47.2 / 排名 6.1'), text);
   assert.ok(text.includes('替补'), text);
   assert.ok(text.includes('开黑 2 人'), text);
+  assert.ok(text.includes('领先时投降'), text);
+  assert.ok(text.includes('【避坑提醒】'), text);
+  assert.ok(text.includes('注意这类队友'), text);
   assert.ok(text.includes('守护天使'), text);
   assert.ok(text.includes('6 个部分'), text);
 
@@ -3117,6 +3145,172 @@ test('只有一场同队同局时不标开黑，避免随机重排误判', () =>
     10,
   );
   assert.equal(sizes.size, 0);
+});
+
+function surrenderRawGame(options: {
+  playerWin?: boolean;
+  surrender?: boolean;
+  early?: boolean;
+  myGold?: number;
+  enemyGold?: number;
+  myKills?: number;
+  enemyKills?: number;
+}): RawGame {
+  const playerWin = options.playerWin ?? false;
+  const loserTeam = playerWin ? 200 : 100;
+  const team = (teamId: number, win: boolean, gold: number, kills: number, index: number) => ({
+    participantId: teamId === 100 ? index + 1 : index + 3,
+    teamId,
+    puuid: teamId === 100 ? 'me' : `enemy-${index}`,
+    championId: 10 + index,
+    stats: {
+      win,
+      kills,
+      deaths: 3,
+      assists: 6,
+      goldEarned: gold,
+      totalMinionsKilled: 80,
+      neutralMinionsKilled: 5,
+      totalDamageDealtToChampions: 15_000,
+      totalDamageTaken: 9_000,
+      visionScore: 18,
+      gameEndedInSurrender: teamId === loserTeam && Boolean(options.surrender),
+      gameEndedInEarlySurrender: teamId === loserTeam && Boolean(options.early),
+    },
+  });
+  return {
+    gameId: 9001,
+    queueId: 420,
+    gameDuration: 900,
+    gameCreation: Date.now(),
+    participants: [
+      team(100, playerWin, options.myGold ?? 8_000, options.myKills ?? 8, 0),
+      team(100, playerWin, options.myGold ?? 8_000, options.myKills ?? 8, 1),
+      team(200, !playerWin, options.enemyGold ?? 8_000, options.enemyKills ?? 8, 0),
+      team(200, !playerWin, options.enemyGold ?? 8_000, options.enemyKills ?? 8, 1),
+    ],
+  };
+}
+
+test('结算里领先时投降：标记为优势投降', () => {
+  const game = surrenderRawGame({
+    myGold: 12_000,
+    enemyGold: 9_000,
+    myKills: 14,
+    enemyKills: 7,
+    surrender: true,
+  });
+  const me = game.participants?.[0]!;
+  const info = gameSurrenderInfo(game, me);
+  assert.deepEqual(info, { surrendered: true, ahead: true });
+
+  const analyzed = analyzeGame(game, { puuid: 'me' }, new Map());
+  assert.equal(analyzed?.surrendered, true);
+  assert.equal(analyzed?.aheadAtSurrender, true, '单场分析要保留优势投降字段');
+});
+
+test('落后时投降不算优势投降，赢局和重开也不算', () => {
+  const behind = surrenderRawGame({
+    myGold: 7_000,
+    enemyGold: 13_000,
+    myKills: 5,
+    enemyKills: 16,
+    surrender: true,
+  });
+  assert.deepEqual(gameSurrenderInfo(behind, behind.participants?.[0]!), {
+    surrendered: true,
+    ahead: false,
+  });
+
+  const won = surrenderRawGame({ playerWin: true, surrender: true });
+  assert.equal(gameSurrenderInfo(won, won.participants?.[0]!).surrendered, false);
+
+  const remake = surrenderRawGame({ surrender: true, early: true });
+  assert.equal(
+    gameSurrenderInfo(remake, remake.participants?.[0]!).surrendered,
+    false,
+    'early surrender 是重开，不能当成故意投降',
+  );
+});
+
+function suspectReport(
+  summonerId: number,
+  options: { aheadSurrenders: number; extraLosses?: number; premadeSize?: number },
+): PlayerReport {
+  const games = [
+    ...Array.from({ length: options.aheadSurrenders }, (_, index) =>
+      makeGame(index, 'MID', { win: false, surrendered: true, aheadAtSurrender: true }),
+    ),
+    ...Array.from({ length: options.extraLosses ?? 0 }, (_, index) =>
+      makeGame(options.aheadSurrenders + index, 'MID', { win: false }),
+    ),
+  ];
+  return {
+    summonerId,
+    puuid: `suspect-${summonerId}`,
+    displayName: `嫌疑人${summonerId}`,
+    games,
+    rating: 48,
+    labels: [],
+    premadeSize: options.premadeSize,
+    premadeSource: options.premadeSize ? 'history' : undefined,
+    surrenderRisk: surrenderRiskOf({ games }),
+  } as PlayerReport;
+}
+
+test('反复优势投降加连败才贴标签，单次领先投降不贴', () => {
+  const clear = suspectReport(2, { aheadSurrenders: 3, extraLosses: 1 });
+  assert.ok(clear.surrenderRisk);
+  assert.equal(clear.surrenderRisk.aheadSurrenders, 3);
+  assert.equal(clear.surrenderRisk.lossStreak, 4);
+  assert.equal(isSurrenderSuspect(clear.surrenderRisk), true);
+
+  const single = suspectReport(3, { aheadSurrenders: 1, extraLosses: 3 });
+  assert.ok(single.surrenderRisk);
+  assert.equal(isSurrenderSuspect(single.surrenderRisk), false, '只有一场优势投降不能定性');
+
+  const clean = {
+    summonerId: 4,
+    displayName: '正常玩家',
+    games: [makeGame(0, 'MID', { win: false }), makeGame(1, 'MID', { win: true })],
+  } as PlayerReport;
+  assert.equal(surrenderRiskOf(clean), undefined, '没有投降记录时不下结论');
+});
+
+test('选人阶段：4 人开黑反复领先投降时给出醒目避坑提示', () => {
+  const local = { summonerId: 1, displayName: '我', games: [], rating: 70, labels: [] } as PlayerReport;
+  const mates = [2, 3, 4, 5].map((id) =>
+    suspectReport(id, { aheadSurrenders: 3, extraLosses: 1, premadeSize: 4 }),
+  );
+  const warning = detectSurrenderWarning([local, ...mates], {
+    summonerId: 1,
+    displayName: '我',
+  });
+  assert.ok(warning, '应当生成避坑提示');
+  assert.equal(warning.level, 'high');
+  assert.equal(warning.groupSize, 4);
+  assert.equal(warning.suspects.length, 4);
+  assert.ok(warning.title.includes('4 人开黑车队'), warning.title);
+  assert.ok(warning.detail.includes('嫌疑人2'), warning.detail);
+  assert.ok(!warning.detail.includes('我最近'), '本人不能混进被提醒的名单');
+});
+
+test('选人阶段：没有开黑证据或本人有特征时不误报', () => {
+  const local = { summonerId: 1, displayName: '我', games: [], rating: 70, labels: [] } as PlayerReport;
+  const normal = { summonerId: 2, displayName: '路人', games: [], rating: 55, labels: [] } as PlayerReport;
+  assert.equal(
+    detectSurrenderWarning([local, normal], { summonerId: 1, displayName: '我' }),
+    undefined,
+    '没有可疑队友时不显示横幅',
+  );
+
+  const selfSuspect = suspectReport(1, { aheadSurrenders: 4, extraLosses: 2 });
+  selfSuspect.displayName = '我';
+  const warning = detectSurrenderWarning([selfSuspect, normal], {
+    summonerId: 1,
+    displayName: '我',
+  });
+  assert.equal(warning, undefined, '本人的连败不是要避的坑');
 });
 
 test('低伤害低承伤但 KDA 好看的局判为挂机', () => {

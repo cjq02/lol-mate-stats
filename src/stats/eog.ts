@@ -111,6 +111,9 @@ export function endOfGameToRawGame(
       // 只认 early surrender 字段：普通投降（gameEndedInSurrender）不是重开
       gameEndedInEarlySurrender:
         eogNumber(stats, 'GAME_ENDED_IN_EARLY_SURRENDER', 'gameEndedInEarlySurrender') > 0,
+      // 普通投降保留下来，用于识别“优势主动认输”的重复模式
+      gameEndedInSurrender:
+        eogNumber(stats, 'GAME_ENDED_IN_SURRENDER', 'gameEndedInSurrender') > 0,
     };
     const items = Array.isArray(entry.player.items) ? entry.player.items : [];
     for (let slot = 0; slot < 7; slot += 1) {

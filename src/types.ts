@@ -279,6 +279,10 @@ export interface AnalyzedGame {
   tags: string[];
   /** 结算接口提供 timeline 时才有 */
   timeline?: GameTimeline;
+  /** 本局所在队伍是否以普通投降告负；early surrender 重开不算 */
+  surrendered?: boolean;
+  /** 投降时队伍在经济或人头上领先 */
+  aheadAtSurrender?: boolean;
 }
 
 export interface Streak {
@@ -908,6 +912,38 @@ export interface LiveMember extends LiveGamePlayer {
   isEnemy?: boolean;
 }
 
+/** 近期反复“优势投降 + 连败”的推断特征，选人阶段用于避坑提示 */
+export interface SurrenderRisk {
+  /** 参与统计的正常对局数 */
+  games: number;
+  losses: number;
+  surrenderLosses: number;
+  /** 领先时投降的场数 */
+  aheadSurrenders: number;
+  /** 当前连败场数 */
+  lossStreak: number;
+  /** 投降场次 / 失败场次 */
+  surrenderRatio: number;
+}
+
+/** 被标记为反复优势投降的队友 */
+export interface SurrenderSuspect extends SurrenderRisk {
+  summonerId?: number;
+  puuid?: string;
+  name: string;
+  premadeSize?: number;
+  premadeSource?: 'session' | 'history';
+}
+
+/** 选人阶段的避坑横幅数据 */
+export interface SurrenderWarning {
+  level: 'high' | 'medium';
+  title: string;
+  detail: string;
+  suspects: SurrenderSuspect[];
+  groupSize?: number;
+}
+
 export interface PlayerReport {
   summonerId: number;
   puuid?: string;
@@ -939,6 +975,8 @@ export interface PlayerReport {
   premadeSize?: number;
   /** 开黑标记来源：session 为当前对局/选人信息，history 为最近同队同局推断 */
   premadeSource?: 'session' | 'history';
+  /** 近期优势投降 / 连败特征；选人阶段用于避坑提示 */
+  surrenderRisk?: SurrenderRisk;
   /** 近期综合评分 0-100，取不到战绩时为 null */
   rating: number | null;
   grade?: Grade;
@@ -966,6 +1004,8 @@ export interface Snapshot {
   gameMode?: GameModeKey;
   /** 当前这局游戏的临时会话 ID（用于保存实时 AI 分析） */
   liveSessionId?: string;
+  /** 选人阶段识别到“优势投降 + 连败”队友时的醒目避坑提示 */
+  surrenderWarning?: SurrenderWarning;
   /** 本局事件（击杀、推塔、小龙、大龙等），用于实时 AI */
   liveEvents?: LiveEvent[];
   /** 本局实时的“每条命”时间线（只含本人） */

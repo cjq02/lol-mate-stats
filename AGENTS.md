@@ -37,7 +37,7 @@
 ## 目录职责
 
 - `src/lcu/`：客户端发现、HTTP、WebSocket、Live Client Data API。只做通信，不写业务判断。
-- `src/stats/`：对局解析、评分、坑指数、标签、常量、MySQL 存储；`patch-notes.ts` 只负责补丁公告的抓取、解析和缓存。
+- `src/stats/`：对局解析、评分、坑指数、标签、常量、MySQL 存储；`patch-notes.ts` 只负责补丁公告的抓取、解析和缓存；`surrender.ts` 负责「优势投降 + 连败」特征识别和选人阶段避坑提示，阈值集中在这里。
 - `src/server.ts`：HTTP / SSE 路由、静态资源、图片代理。不要把统计逻辑塞进来。
 - `src/ai.ts`：AI 提示词和流式调用。提示词改动集中在这里。
 - `src/index.ts`：CLI 入口与 `start / once / scan / demo / doctor` 流程。

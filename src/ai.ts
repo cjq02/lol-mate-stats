@@ -716,9 +716,13 @@ export function buildChampSelectAnalysisMessages(
               row.premadeSource === 'session' ? '' : '（近期同队推断）'
             }`
           : '';
+      const surrender =
+        row.surrenderRisk && row.surrenderRisk.aheadSurrenders >= 2
+          ? `；⚠ 近期 ${row.surrenderRisk.aheadSurrenders} 场领先时投降、${row.surrenderRisk.lossStreak} 连败`
+          : '';
       return `- ${label}（${row.championName ?? '未选英雄'} / ${lane(
         row.position,
-      )}）：${recent}；常用英雄 ${topChampionsText(row, 3)}${tags}${premade}${rankText(row)}`;
+      )}）：${recent}；常用英雄 ${topChampionsText(row, 3)}${tags}${premade}${surrender}${rankText(row)}`;
     })
     .join('\n');
 
@@ -755,6 +759,9 @@ export function buildChampSelectAnalysisMessages(
     recentText(self),
     `【我的常用英雄】${topChampionsText(self)}`,
     `【我方阵容】\n${teamText || '- 暂无队友数据'}`,
+    snapshot.surrenderWarning
+      ? `【避坑提醒】${snapshot.surrenderWarning.title}：${snapshot.surrenderWarning.detail}`
+      : '',
     aramText ? `【大乱斗可选英雄】\n${aramText}` : '',
     '【数据限制】选人阶段只能看到我方英雄/替补席和近期战绩；敌方英雄、敌方阵容、符文和召唤师技能都未知，不要编造。',
     '【请分析】先判断当前英雄是否适合我方阵容，再给出符文、召唤师技能、出装和开局计划；如果应该换英雄，给出 2-3 个具体备选和理由。按系统要求输出 6 个部分。',
@@ -771,6 +778,7 @@ export function buildChampSelectAnalysisMessages(
     '装备、符文和召唤师技能建议必须先核对当前模式可用性；大乱斗不要推荐禁用装备，也不要写回城、插眼、分带和争夺小龙/大龙。',
     '敌方阵容未知时，出装至少给对多 AD / 多 AP 两套通用分支，并说明进入游戏后看到敌方阵容时如何切换；不要只给一套固定顺序。',
     '不要建议秒选、抢位置、挂机或消极游戏；需要队友配合时给出礼貌、具体的沟通话术。',
+    '我方阵容里出现「领先时投降」「连败」标记时，在选人结论或阵容判断里明确提醒我注意这类队友，建议把胜负寄托在自己身上、降低对他们的配合依赖；语气客观，说明只是近期数据推断。',
     '使用 Markdown 排版：每个部分用 `## 1. 小标题` 开头；部分内用 `-` 分点，重点用 `**加粗**`；每个部分先给一句结论，再用 2-5 条短要点展开。不要使用 Markdown 表格。固定输出 6 个部分：',
     '1. 选人结论（留当前英雄还是换；大乱斗明确说留当前还是换替补；需要换时给出 2-3 个备选和理由）',
     '2. 阵容判断（我方已选英雄的伤害类型、前排、控制、开团和保护，缺什么；敌方未知）',

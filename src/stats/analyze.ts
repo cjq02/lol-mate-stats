@@ -13,6 +13,7 @@ import { toNumber } from '../util.js';
 import { queueName } from './constants.js';
 import { championRoleProfile } from './champion-roles.js';
 import { gameTags, scoreMatch } from './rating.js';
+import { gameSurrenderInfo } from './surrender.js';
 
 export interface IdentityKey {
   puuid?: string;
@@ -235,6 +236,8 @@ interface BaseAnalysis {
   turretKills: number;
   firstBloodKill: boolean;
   timeline?: GameTimeline;
+  surrendered: boolean;
+  aheadAtSurrender: boolean;
 }
 
 function analyzeBase(
@@ -280,6 +283,21 @@ function analyzeBase(
     (sum, item) => sum + statNumber(item.stats ?? {}, 'totalHeal'),
     0,
   );
+  const enemies = participants.filter((item) => toNumber(item.teamId) !== teamId);
+  const enemyKills = enemies.reduce(
+    (sum, item) => sum + statNumber(item.stats ?? {}, 'kills'),
+    0,
+  );
+  const enemyGold = enemies.reduce(
+    (sum, item) => sum + statNumber(item.stats ?? {}, 'goldEarned'),
+    0,
+  );
+  const surrender = gameSurrenderInfo(game, participant, {
+    teamGold,
+    enemyGold,
+    teamKills,
+    enemyKills,
+  });
 
   // 只有自己的“概况”数据算不出伤害占比/参团，直接丢弃，避免评分虚高
   if (team.length < 2) return null;
@@ -345,6 +363,8 @@ function analyzeBase(
     turretKills,
     firstBloodKill,
     timeline,
+    surrendered: surrender.surrendered,
+    aheadAtSurrender: surrender.ahead,
   };
 }
 
@@ -467,6 +487,8 @@ export function analyzeParticipant(
     healShareRaw: _healShareRaw,
     teamKills: _teamKills,
     teamDeaths: _teamDeaths,
+    surrendered,
+    aheadAtSurrender,
     largestKillingSpree,
     pentaKills,
     quadraKills,
@@ -478,6 +500,8 @@ export function analyzeParticipant(
   return {
     ...data,
     teamId: toNumber(participant.teamId) || undefined,
+    surrendered,
+    aheadAtSurrender,
     score,
     tags: gameTags({
       ...data,
