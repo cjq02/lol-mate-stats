@@ -4601,6 +4601,135 @@ button.type-radar-champion-row:focus-visible {
   background-clip: padding-box;
 }
 
+/* 选人阶段：优势投降 / 连败避坑横幅 */
+.surrender-warning {
+  width: calc(100% - 44px);
+  max-width: 1856px;
+  margin: 10px auto 4px;
+  padding: 12px 16px;
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 107, 129, 0.5);
+  background:
+    linear-gradient(110deg, rgba(255, 77, 109, 0.2), rgba(255, 107, 129, 0.06) 62%, transparent),
+    rgba(24, 12, 20, 0.92);
+  box-shadow: 0 0 0 1px rgba(255, 77, 109, 0.08), 0 14px 38px -24px rgba(255, 77, 109, 0.9);
+  animation: surrender-glow 2.4s ease-in-out infinite;
+}
+
+.surrender-warning.severe {
+  border-color: rgba(255, 77, 109, 0.75);
+  background:
+    linear-gradient(110deg, rgba(255, 77, 109, 0.3), rgba(255, 140, 60, 0.1) 60%, transparent),
+    rgba(28, 10, 16, 0.94);
+}
+
+.surrender-warning .surrender-icon {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  display: grid;
+  place-items: center;
+  border-radius: 9px;
+  font-size: 18px;
+  font-weight: 800;
+  color: #2a0a10;
+  background: linear-gradient(150deg, #ff8a9c, var(--loss));
+  box-shadow: 0 0 16px rgba(255, 107, 129, 0.55);
+  animation: surrender-pulse 1.6s ease-in-out infinite;
+}
+
+.surrender-body {
+  min-width: 0;
+  flex: 1;
+}
+
+.surrender-title {
+  display: block;
+  font-size: 14px;
+  font-weight: 800;
+  letter-spacing: 0.2px;
+  color: #ffd3da;
+}
+
+.surrender-detail {
+  margin: 4px 0 6px;
+  font-size: 12px;
+  line-height: 1.55;
+  color: #ffc3cc;
+}
+
+.surrender-suspects {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0 0 5px;
+  padding: 0;
+  list-style: none;
+}
+
+.surrender-suspects li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  border-radius: 8px;
+  font-size: 11px;
+  color: #ffe2a6;
+  border: 1px solid rgba(245, 199, 106, 0.32);
+  background: rgba(245, 199, 106, 0.09);
+}
+
+.surrender-suspects li b {
+  color: #fff1cf;
+}
+
+.surrender-suspects li span + span::before {
+  content: "·";
+  margin-right: 6px;
+  color: var(--muted-2);
+}
+
+.surrender-hint {
+  display: block;
+  font-size: 10.5px;
+  color: var(--muted);
+}
+
+.surrender-badge {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 6px;
+  font-size: 9.5px;
+  font-weight: 700;
+  color: #ffd3da;
+  border: 1px solid rgba(255, 107, 129, 0.5);
+  background: rgba(255, 107, 129, 0.16);
+  animation: surrender-pulse 2s ease-in-out infinite;
+}
+
+@keyframes surrender-glow {
+  0%,
+  100% {
+    box-shadow: 0 0 0 1px rgba(255, 77, 109, 0.08), 0 14px 38px -24px rgba(255, 77, 109, 0.7);
+  }
+  50% {
+    box-shadow: 0 0 0 1px rgba(255, 77, 109, 0.24), 0 14px 42px -18px rgba(255, 77, 109, 1);
+  }
+}
+
+@keyframes surrender-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.62;
+  }
+}
+
 /* 大乱斗可选英雄 */
 .aram-panel {
   width: 100%;

@@ -2,6 +2,7 @@
 
 const els = {
   board: document.getElementById('board'),
+  surrenderWarning: document.getElementById('surrender-warning'),
   aramPanel: document.getElementById('aram-panel'),
   aramList: document.getElementById('aram-list'),
   aramHint: document.getElementById('aram-hint'),
@@ -1182,6 +1183,7 @@ function render() {
   }
 
   renderAramChampions(snapshot);
+  renderSurrenderWarning(snapshot);
   renderHeader(snapshot, players, collecting);
   renderEmpty(snapshot);
 }
@@ -1235,6 +1237,44 @@ function renderBoard(players) {
   nodes.forEach((node, index) => {
     if (current[index] !== node) els.board.replaceChild(node, current[index]);
   });
+}
+
+/** 选人阶段：队友反复在领先时投降 / 连败时，顶部醒目避坑横幅 */
+function renderSurrenderWarning(snapshot) {
+  const warning = snapshot?.surrenderWarning;
+  const show = Boolean(snapshot?.inChampSelect && warning?.suspects?.length);
+  els.surrenderWarning.classList.toggle('hidden', !show);
+  if (!show) {
+    els.surrenderWarning.replaceChildren();
+    delete els.surrenderWarning.dataset.sig;
+    return;
+  }
+  const sig = JSON.stringify(warning);
+  if (els.surrenderWarning.dataset.sig === sig) return;
+  els.surrenderWarning.dataset.sig = sig;
+  els.surrenderWarning.classList.toggle('severe', warning.level === 'high');
+
+  const suspects = warning.suspects
+    .map((suspect) => {
+      const name = escapeHtml(String(suspect.name ?? '未知玩家'));
+      const ahead = Number(suspect.aheadSurrenders) || 0;
+      const streak = Number(suspect.lossStreak) || 0;
+      const size = Number(suspect.premadeSize) || 0;
+      return `<li><b>${name}</b><span>领先投降 ${ahead} 场</span><span>${streak} 连败</span>${
+        size >= 2 ? `<span>开黑 ${size} 人</span>` : ''
+      }</li>`;
+    })
+    .join('');
+
+  els.surrenderWarning.innerHTML = `
+    <div class="surrender-icon" aria-hidden="true">⚠</div>
+    <div class="surrender-body">
+      <strong class="surrender-title">${escapeHtml(String(warning.title ?? ''))}</strong>
+      <p class="surrender-detail">${escapeHtml(String(warning.detail ?? ''))}</p>
+      <ul class="surrender-suspects">${suspects}</ul>
+      <small class="surrender-hint">依据本地近期结算数据推断，仅供娱乐参考，不代表官方判定。</small>
+    </div>
+  `;
 }
 
 /** 大乱斗选人阶段：当前英雄 + 替补席的整体/个人胜率 */
@@ -1911,6 +1951,15 @@ function buildCard(player, isLocal, options = {}) {
                     ? `与另外 ${Number(player.premadeSize) - 1} 名玩家一起组队进入本局`
                     : `最近战绩中与另外 ${Number(player.premadeSize) - 1} 名玩家多次同队开局`
                 }">开黑 ${Number(player.premadeSize)} 人</span>`
+              : ''
+          }
+          ${
+            Number(player.surrenderRisk?.aheadSurrenders) >= 2
+              ? `<span class="surrender-badge" title="最近 ${Number(
+                  player.surrenderRisk.games,
+                )} 场里 ${Number(player.surrenderRisk.aheadSurrenders)} 场领先时投降，当前 ${Number(
+                  player.surrenderRisk.lossStreak,
+                )} 连败">⚠ 领先投降 ${Number(player.surrenderRisk.aheadSurrenders)} 场</span>`
               : ''
           }
           <span>${escapeHtml(rankLabel(player.rank))}</span>
