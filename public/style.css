@@ -3351,7 +3351,7 @@ button.type-radar-champion-row:focus-visible {
 .info-tip-patches {
   display: grid;
   gap: 6px;
-  max-height: 190px;
+  max-height: 220px;
   margin-bottom: 9px;
   padding-right: 2px;
   overflow-y: auto;

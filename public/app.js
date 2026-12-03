@@ -714,14 +714,14 @@ function spellValuesText(values, suffix = '') {
   return `${unique.join(' / ')}${suffix}`;
 }
 
-/** 拉最近 3 个版本的英雄改动，外加榜单当前选中的版本；结果缓存到下次切换版本 */
+/** 拉当前与前 4 个版本的英雄改动，外加榜单当前选中的版本；结果缓存到下次切换版本 */
 async function loadChampionPatchHistory() {
   if (state.championPatchHistory || state.championPatchHistoryLoading) return;
   state.championPatchHistoryLoading = true;
   try {
     const selected = activeChampionPatchVersion();
     const [recentResponse, selectedResponse] = await Promise.all([
-      fetch('/api/champion-patches/recent?count=3'),
+      fetch('/api/champion-patches/recent?count=5'),
       selected
         ? fetch(`/api/champion-patches?version=${encodeURIComponent(selected)}`)
         : Promise.resolve(null),
