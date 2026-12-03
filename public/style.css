@@ -663,6 +663,14 @@ body::before {
   color: #dbe6ff;
 }
 
+.champion-ranking-body {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
 .champion-ranking-list {
   display: flex;
   flex-direction: column;
@@ -671,6 +679,27 @@ body::before {
   overflow: auto;
   flex: 1 1 auto;
   min-height: 0;
+}
+
+/* 切模式 / 范围 / 版本等条件后的加载遮罩，挡住旧列表避免误读 */
+.champion-ranking-mask {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  background: rgba(10, 16, 32, 0.74);
+  backdrop-filter: blur(2px);
+  color: #dbe6ff;
+  font-size: 12px;
+  letter-spacing: 0.02em;
+}
+
+.champion-ranking-mask .champion-ranking-loader {
+  width: 26px;
+  height: 26px;
 }
 
 .champion-ranking-loading {

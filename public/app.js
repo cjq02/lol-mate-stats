@@ -77,6 +77,8 @@ const els = {
   championRankingVersion: document.getElementById('champion-ranking-version'),
   championRankingPatch: document.getElementById('champion-ranking-patch'),
   championRankingList: document.getElementById('champion-ranking-list'),
+  championRankingMask: document.getElementById('champion-ranking-mask'),
+  championRankingMaskText: document.getElementById('champion-ranking-mask-text'),
   championRankingTabs: document.getElementById('champion-ranking-tabs'),
   championRankingRanges: document.getElementById('champion-ranking-ranges'),
   championRankingRangeScope: document.getElementById('champion-ranking-range-scope'),
@@ -385,6 +387,8 @@ const state = {
   archiveCursor: null,
   archiveLoading: false,
   championRankingLoading: false,
+  /** 英雄榜并行的异步加载项：key -> 遮罩文案，空表示不显示遮罩 */
+  championRankingMasks: new Map(),
   /** 英雄榜加载计时器（setInterval id） */
   championRankingTimer: 0,
   /** 英雄评分排名当前模式：all / SR / ARAM / ARENA */
@@ -6072,6 +6076,7 @@ async function loadChampionPatchVersions() {
     return;
   }
   state.championPatchVersionsLoading = true;
+  showChampionRankingMask('patch-versions', '正在读取版本列表…');
   try {
     const response = await fetch('/api/champion-patch-versions');
     const payload = await response.json().catch(() => ({}));
@@ -6096,6 +6101,7 @@ async function loadChampionPatchVersions() {
     state.championPatchVersions = { current: '', versions: [] };
   } finally {
     state.championPatchVersionsLoading = false;
+    hideChampionRankingMask('patch-versions');
   }
   syncChampionRankingControls();
   await loadChampionPatches();
@@ -6105,7 +6111,9 @@ async function loadChampionPatchVersions() {
 async function loadChampionPatches() {
   if (state.championPatchesLoading) return;
   const version = activeChampionPatchVersion();
+  const maskKey = `patch-${version || 'current'}`;
   state.championPatchesLoading = true;
+  showChampionRankingMask(maskKey, version ? `正在读取 ${version} 版本改动…` : '正在读取版本改动…');
   try {
     const query = version ? `?version=${encodeURIComponent(version)}` : '';
     const response = await fetch(`/api/champion-patches${query}`);
@@ -6121,6 +6129,7 @@ async function loadChampionPatches() {
     state.championPatches = { patch: null, champions: [] };
   } finally {
     state.championPatchesLoading = false;
+    hideChampionRankingMask(maskKey);
   }
   if (
     els.championRankingModal &&
@@ -6595,6 +6604,32 @@ function stopChampionRankingTimer() {
   }
 }
 
+/** 同步遮罩：多个异步任务并行时显示最近加入的文案 */
+function syncChampionRankingMask() {
+  if (!els.championRankingMask) return;
+  const texts = [...state.championRankingMasks.values()];
+  els.championRankingMask.classList.toggle('hidden', texts.length === 0);
+  if (texts.length && els.championRankingMaskText) {
+    els.championRankingMaskText.textContent = texts[texts.length - 1];
+  }
+}
+
+function showChampionRankingMask(key, text) {
+  state.championRankingMasks.set(key, text);
+  syncChampionRankingMask();
+}
+
+function hideChampionRankingMask(key) {
+  if (!state.championRankingMasks.delete(key)) return;
+  syncChampionRankingMask();
+}
+
+function clearChampionRankingMasks() {
+  if (!state.championRankingMasks.size) return;
+  state.championRankingMasks.clear();
+  syncChampionRankingMask();
+}
+
 /** 启动英雄榜加载计时，每 100ms 刷新一次已用秒数 */
 function startChampionRankingTimer() {
   stopChampionRankingTimer();
@@ -6612,8 +6647,10 @@ function startChampionRankingTimer() {
 
 async function loadChampionRanking() {
   const token = (state.championRankingToken ?? 0) + 1;
+  const maskKey = `ranking-${token}`;
   state.championRankingToken = token;
   state.championRankingLoading = true;
+  showChampionRankingMask(maskKey, '正在统计英雄平均分…');
   resetChampionRadar();
   const mode = state.championRankingMode;
   els.championRankingMeta.textContent = '';
@@ -6657,6 +6694,7 @@ async function loadChampionRanking() {
       error instanceof Error ? error.message : String(error),
     )}</div>`;
   } finally {
+    hideChampionRankingMask(maskKey);
     if (token === state.championRankingToken) {
       state.championRankingLoading = false;
       stopChampionRankingTimer();
@@ -6810,6 +6848,7 @@ function closeChampionRanking() {
   state.championRankingToken = (state.championRankingToken ?? 0) + 1;
   state.championRankingLoading = false;
   stopChampionRankingTimer();
+  clearChampionRankingMasks();
   resetChampionRadar();
   els.championRankingModal.classList.add('hidden');
 }

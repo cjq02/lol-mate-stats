@@ -415,7 +415,18 @@
               </span>
             </span>
           </div>
-          <div id="champion-ranking-list" class="champion-ranking-list"></div>
+          <div class="champion-ranking-body">
+            <div id="champion-ranking-list" class="champion-ranking-list"></div>
+            <div
+              id="champion-ranking-mask"
+              class="champion-ranking-mask hidden"
+              role="status"
+              aria-live="polite"
+            >
+              <span class="champion-ranking-loader" aria-hidden="true"></span>
+              <span id="champion-ranking-mask-text">正在加载…</span>
+            </div>
+          </div>
         </div>
       </div>
 
