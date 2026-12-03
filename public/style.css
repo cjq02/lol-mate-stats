@@ -1260,7 +1260,14 @@ body::before {
   flex: 0 1 auto;
 }
 
-/* 当前版本公告里的加强 / 削弱标记 */
+/* 英雄行上的最近版本改动标记：数字是版本号末段，箭头是方向 */
+.champion-patch-tags {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+}
+
 .champion-patch-tag {
   flex: none;
   padding: 1px 5px;
@@ -1296,6 +1303,16 @@ body::before {
   color: #b9c8e8;
   background: rgba(126, 163, 255, 0.1);
   border-color: rgba(126, 163, 255, 0.24);
+}
+
+.champion-patch-tag.is-current {
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.32);
+}
+
+.champion-patch-tag.is-loading {
+  color: var(--muted);
+  background: rgba(255, 255, 255, 0.04);
+  border-color: rgba(126, 163, 255, 0.16);
 }
 
 .champion-rank-overall-line {

@@ -253,6 +253,14 @@ const CHAMPION_PATCH_DIRECTION_LABELS = {
   unknown: '改动',
 };
 
+/** 英雄行版本徽章上的方向符号，配合颜色一眼扫出哪些版本改过 */
+const CHAMPION_PATCH_DIRECTION_MARKS = {
+  buff: '↑',
+  nerf: '↓',
+  mixed: '↕',
+  unknown: '·',
+};
+
 /** 英雄榜的版本改动过滤：仅加强 / 仅削弱 / 有改动 */
 const CHAMPION_PATCH_FILTERS = new Set(['all', 'buff', 'nerf', 'changed']);
 
@@ -719,6 +727,7 @@ function spellValuesText(values, suffix = '') {
 async function loadChampionPatchHistory() {
   if (state.championPatchHistory || state.championPatchHistoryLoading) return;
   state.championPatchHistoryLoading = true;
+  showChampionRankingMask('patch-history', '正在读取最近版本改动…');
   try {
     const selected = activeChampionPatchVersion();
     const [recentResponse, selectedResponse] = await Promise.all([
@@ -756,6 +765,14 @@ async function loadChampionPatchHistory() {
     state.championPatchHistory = [];
   } finally {
     state.championPatchHistoryLoading = false;
+    hideChampionRankingMask('patch-history');
+  }
+  if (
+    state.championRankingData.length &&
+    els.championRankingModal &&
+    !els.championRankingModal.classList.contains('hidden')
+  ) {
+    renderChampionRanking(state.championRankingData, state.championRankingMode);
   }
   refreshChampionInfoTip();
 }
@@ -6238,16 +6255,37 @@ function championPatchChangeLine(change) {
   return head ? `${head}：${body}` : body;
 }
 
-function championPatchTagHtml(patch) {
-  if (!patch) return '';
-  const label = CHAMPION_PATCH_DIRECTION_LABELS[patch.direction];
-  if (!label) return '';
-  const version = state.championPatches?.patch?.version ?? '';
-  const lines = [`${version ? `${version} 版本` : '本版本'}改动：${label}`];
-  for (const change of patch.changes ?? []) lines.push(championPatchChangeLine(change));
-  return `<span class="champion-patch-tag is-${patch.direction}" title="${escapeHtml(
-    lines.join('\n'),
-  )}">${label}</span>`;
+/** 英雄行上的多版本改动标记：有改动的版本各出一个徽章，悬停看具体数值 */
+function championPatchTagsHtml(championId) {
+  const id = Number(championId);
+  if (!id) return '';
+  const history = state.championPatchHistory;
+  if (!history) {
+    return state.championPatchHistoryLoading
+      ? '<span class="champion-patch-tag is-loading">读取改动…</span>'
+      : '';
+  }
+  const current = state.championPatchVersions?.current ?? '';
+  const tags = [];
+  for (const entry of history) {
+    const change = (entry?.champions ?? []).find((item) => Number(item?.championId) === id);
+    if (!change?.changes?.length) continue;
+    const label = CHAMPION_PATCH_DIRECTION_LABELS[change.direction] ?? '改动';
+    const version = entry?.patch?.version ?? '';
+    const isCurrent = Boolean(version) && version === current;
+    const lines = [
+      `${version} 版本 · ${label} ${change.changes.length} 项${isCurrent ? '（当前）' : ''}`,
+    ];
+    for (const item of change.changes) lines.push(championPatchChangeLine(item));
+    const minor = version.split('.')[1] ?? version;
+    const mark = CHAMPION_PATCH_DIRECTION_MARKS[change.direction] ?? '·';
+    tags.push(
+      `<span class="champion-patch-tag is-${change.direction}${
+        isCurrent ? ' is-current' : ''
+      }" title="${escapeHtml(lines.join('\n'))}">${escapeHtml(`${minor}${mark}`)}</span>`,
+    );
+  }
+  return tags.length ? `<span class="champion-patch-tags">${tags.join('')}</span>` : '';
 }
 
 function renderChampionRanking(champions, mode = state.championRankingMode) {
@@ -6563,7 +6601,7 @@ function renderChampionRanking(champions, mode = state.championRankingMode) {
         )}</span>
         <span class="champion-rank-main">
           <span class="champion-rank-name">
-            <b>${escapeHtml(name)}</b>${championPatchTagHtml(patchById.get(championId))}
+            <b>${escapeHtml(name)}</b>${championPatchTagsHtml(championId)}
           </span>
           <small class="champion-rank-overall-line" title="${escapeHtml(
             overallTitle,
@@ -6935,6 +6973,7 @@ function openChampionRanking() {
   syncChampionRankingControls();
   els.championRankingModal.classList.remove('hidden');
   void loadChampionPatchVersions();
+  void loadChampionPatchHistory();
   void loadChampionRanking();
 }
 
@@ -7711,10 +7750,11 @@ els.championRankingVersion?.addEventListener('change', () => {
   const value = els.championRankingVersion.value;
   if (value === state.championRankingVersion) return;
   state.championRankingVersion = value;
-  // 选中版本变了，下次点英雄头像时重新拉一遍改动列表
+  // 选中版本变了，英雄行的版本徽章和弹窗改动区都要重新拉
   state.championPatchHistory = null;
   saveChampionRankingPrefs();
   void loadChampionPatches();
+  void loadChampionPatchHistory();
 });
 els.championRankingPatch?.addEventListener('change', () => {
   const value = els.championRankingPatch.value;
