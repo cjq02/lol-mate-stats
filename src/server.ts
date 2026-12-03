@@ -725,10 +725,10 @@ async function handleRequest(
   }
 
   if (method === 'GET' && url.pathname === '/api/champion-patches/recent') {
-    const rawCount = Number(url.searchParams.get('count') ?? 3);
+    const rawCount = Number(url.searchParams.get('count') ?? 5);
     const count = Number.isFinite(rawCount)
       ? Math.min(5, Math.max(1, Math.trunc(rawCount)))
-      : 3;
+      : 5;
     const list = await getChampionPatchVersionList();
     const versions = (list?.versions ?? []).slice(0, count).map((item) => item.version);
     const patches = await Promise.all(
