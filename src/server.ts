@@ -724,6 +724,37 @@ async function handleRequest(
     return;
   }
 
+  if (method === 'GET' && url.pathname === '/api/champion-patches/recent') {
+    const rawCount = Number(url.searchParams.get('count') ?? 3);
+    const count = Number.isFinite(rawCount)
+      ? Math.min(5, Math.max(1, Math.trunc(rawCount)))
+      : 3;
+    const list = await getChampionPatchVersionList();
+    const versions = (list?.versions ?? []).slice(0, count).map((item) => item.version);
+    const patches = await Promise.all(
+      versions.map(async (version) => {
+        const digest = await getChampionPatchDigest(version);
+        return digest
+          ? {
+              patch: {
+                version: digest.version,
+                title: digest.title,
+                url: digest.url,
+                publishedAt: digest.publishedAt,
+              },
+              champions: digest.champions,
+            }
+          : null;
+      }),
+    );
+    sendJson(res, 200, {
+      ok: true,
+      current: list?.current ?? '',
+      patches: patches.filter((item) => item !== null),
+    });
+    return;
+  }
+
   if (method === 'GET' && url.pathname === '/api/champion-patches') {
     const version = normalizePatchVersion(url.searchParams.get('version') ?? '');
     const digest = await getChampionPatchDigest(version || undefined);
