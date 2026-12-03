@@ -726,7 +726,6 @@ body::before {
 }
 
 .champion-ranking-timer {
-  margin-left: auto;
   padding: 2px 8px;
   border: 1px solid rgba(94, 234, 212, 0.22);
   border-radius: 999px;
@@ -735,6 +734,11 @@ body::before {
   font-size: 11px;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
+}
+
+/* 列表内加载行把秒数推到最右；遮罩里保持整体居中 */
+.champion-ranking-loading .champion-ranking-timer {
+  margin-left: auto;
 }
 
 /* 列头和行共用列宽，滚动时始终在列表上方；表头每个数值两侧都能单独排序 */
