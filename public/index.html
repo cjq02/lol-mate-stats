@@ -223,12 +223,20 @@
               <option value="type-default">其他</option>
             </select>
             <select
+              id="champion-ranking-version"
+              class="champion-ranking-sort champion-ranking-version"
+              aria-label="选择英雄改动版本"
+              title="切换版本后，改动标记与加强 / 削弱过滤按所选版本的官方公告计算"
+            >
+              <option value="">版本：当前</option>
+            </select>
+            <select
               id="champion-ranking-patch"
               class="champion-ranking-sort champion-ranking-patch"
-              aria-label="按版本改动过滤"
-              title="只看当前版本公告里被加强或削弱的英雄"
+              aria-label="按所选版本的英雄改动过滤"
+              title="只看所选版本公告里被加强或削弱的英雄"
             >
-              <option value="all">版本：全部</option>
+              <option value="all">改动：全部</option>
               <option value="buff">仅加强</option>
               <option value="nerf">仅削弱</option>
               <option value="changed">有改动</option>

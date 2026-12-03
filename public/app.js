@@ -74,6 +74,7 @@ const els = {
   championRankingAll: document.getElementById('champion-ranking-all'),
   championRankingType: document.getElementById('champion-ranking-type'),
   championRankingOverallDelta: document.getElementById('champion-ranking-overall-delta'),
+  championRankingVersion: document.getElementById('champion-ranking-version'),
   championRankingPatch: document.getElementById('champion-ranking-patch'),
   championRankingList: document.getElementById('champion-ranking-list'),
   championRankingTabs: document.getElementById('champion-ranking-tabs'),
@@ -277,6 +278,7 @@ const CHAMPION_RANKING_PREFS_KEY = 'lol-mate-stats:champion-ranking-prefs';
 
 /** 英雄榜筛选条件默认值：状态初始化和「重置」按钮共用 */
 const CHAMPION_RANKING_DEFAULTS = Object.freeze({
+  championRankingVersion: '',
   championRankingMode: 'ARAM',
   championRankingSort: 'avg',
   championRankingSortDir: 'desc',
@@ -404,7 +406,12 @@ const state = {
   /** 全体样本按对局截取 / 按英雄截取 */
   championRankingAllRangeScope: CHAMPION_RANKING_DEFAULTS.championRankingAllRangeScope,
   championRankingTotalGames: 0,
-  /** 当前版本官方公告里的英雄加强/削弱，null 表示还没加载过 */
+  /** 官方公告的可选版本列表，null 表示还没加载过 */
+  championPatchVersions: null,
+  championPatchVersionsLoading: false,
+  /** 用户选择的版本；空字符串表示跟随当前版本 */
+  championRankingVersion: CHAMPION_RANKING_DEFAULTS.championRankingVersion,
+  /** 当前选中版本官方公告里的英雄加强/削弱，null 表示还没加载过 */
   championPatches: null,
   championPatchesLoading: false,
   /** 英雄榜的版本改动过滤：all / buff / nerf / changed */
@@ -700,7 +707,7 @@ function spellValuesText(values, suffix = '') {
   return `${unique.join(' / ')}${suffix}`;
 }
 
-/** 当前版本公告里这个英雄的改动，没有就返回 null */
+/** 所选版本公告里这个英雄的改动，没有就返回 null */
 function championPatchEntry(championId) {
   const id = Number(championId);
   if (!id || !state.championPatches?.champions?.length) return null;
@@ -709,7 +716,7 @@ function championPatchEntry(championId) {
   );
 }
 
-/** 技能说明里补一段当前版本的加强 / 削弱 */
+/** 技能说明里补一段所选版本的加强 / 削弱 */
 function championPatchTipHtml(info) {
   const entry = championPatchEntry(info?.id);
   if (!entry) return '';
@@ -6046,12 +6053,62 @@ function championRankDeltaHtml(current, base, options = {}) {
 /* 版本加强 / 削弱                                                      */
 /* ------------------------------------------------------------------ */
 
-/** 打开排名弹窗时顺带拉一次当前版本的英雄改动，失败就静默跳过 */
+/** 实际生效的版本：选中的历史版本优先，否则跟随公告列表里的当前版本 */
+function activeChampionPatchVersion() {
+  const selected = state.championRankingVersion;
+  if (
+    selected &&
+    state.championPatchVersions?.versions?.some((item) => item.version === selected)
+  ) {
+    return selected;
+  }
+  return state.championPatchVersions?.current || selected || '';
+}
+
+/** 打开排名弹窗时拉可选版本，然后按当前版本取英雄改动 */
+async function loadChampionPatchVersions() {
+  if (state.championPatchVersionsLoading || state.championPatchVersions) {
+    await loadChampionPatches();
+    return;
+  }
+  state.championPatchVersionsLoading = true;
+  try {
+    const response = await fetch('/api/champion-patch-versions');
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok || payload?.ok === false) {
+      throw new Error(payload?.error ?? `HTTP ${response.status}`);
+    }
+    state.championPatchVersions = {
+      current: typeof payload?.current === 'string' ? payload.current : '',
+      versions: Array.isArray(payload?.versions) ? payload.versions : [],
+    };
+    // 上次保存的版本已不在公告列表里时回到当前版本，避免脏数据一直占着下拉
+    if (
+      state.championRankingVersion &&
+      !state.championPatchVersions.versions.some(
+        (item) => item.version === state.championRankingVersion,
+      )
+    ) {
+      state.championRankingVersion = '';
+      saveChampionRankingPrefs();
+    }
+  } catch {
+    state.championPatchVersions = { current: '', versions: [] };
+  } finally {
+    state.championPatchVersionsLoading = false;
+  }
+  syncChampionRankingControls();
+  await loadChampionPatches();
+}
+
+/** 按选中版本拉英雄改动，失败就静默跳过，不影响英雄排名 */
 async function loadChampionPatches() {
-  if (state.championPatches || state.championPatchesLoading) return;
+  if (state.championPatchesLoading) return;
+  const version = activeChampionPatchVersion();
   state.championPatchesLoading = true;
   try {
-    const response = await fetch('/api/champion-patches');
+    const query = version ? `?version=${encodeURIComponent(version)}` : '';
+    const response = await fetch(`/api/champion-patches${query}`);
     const payload = await response.json().catch(() => ({}));
     if (!response.ok || payload?.ok === false) {
       throw new Error(payload?.error ?? `HTTP ${response.status}`);
@@ -6242,9 +6299,12 @@ function renderChampionRanking(champions, mode = state.championRankingMode) {
           )} 场（按英雄，对比全部）`
         : `全体近 ${state.championRankingAllRange} 场（对比全部）`
       : '全体全部';
+  const patchVersion = state.championPatches?.patch?.version || activeChampionPatchVersion();
   const metaPrefix = `${showAll ? '所有英雄' : '我的英雄'} · ${modeLabel} · ${myRangeLabel} · ${overallRangeLabel}${
     typeFilter === 'all' ? '' : ` · 类型：${typeLabel}`
-  }${patchFilter === 'all' ? '' : ` · ${CHAMPION_PATCH_FILTER_LABELS[patchFilter]}`}`;
+  }${patchVersion ? ` · ${patchVersion} 版本` : ''}${
+    patchFilter === 'all' ? '' : ` · ${CHAMPION_PATCH_FILTER_LABELS[patchFilter]}`
+  }`;
   els.championRankingMeta.title = list.length
     ? `${metaPrefix} · ${list.length} 个英雄 · ${totalGames} 场 · 按${sortLabel}`
     : '';
@@ -6262,11 +6322,13 @@ function renderChampionRanking(champions, mode = state.championRankingMode) {
         : `${modeLabel}我还没有玩过${typeLabel}类型的英雄`;
     }
     if (patchFilter !== 'all') {
+      const version = state.championPatches?.patch?.version || activeChampionPatchVersion();
+      const versionText = version ? `${version} 版本` : '所选版本';
       status = state.championPatches?.patch
-        ? '当前版本没有符合这个过滤条件的英雄'
+        ? `${versionText}没有符合这个过滤条件的英雄`
         : state.championPatchesLoading
-          ? '正在读取当前版本公告…'
-          : '暂时拿不到当前版本公告，无法按加强 / 削弱过滤';
+          ? `正在读取${versionText}公告…`
+          : `暂时拿不到${versionText}公告，无法按加强 / 削弱过滤`;
     }
     els.championRankingList.innerHTML = `<div class="search-status">${escapeHtml(
       status,
@@ -6619,6 +6681,7 @@ function saveChampionRankingPrefs() {
     window.localStorage.setItem(
       CHAMPION_RANKING_PREFS_KEY,
       JSON.stringify({
+        version: state.championRankingVersion,
         mode: state.championRankingMode,
         sort: state.championRankingSort,
         sortDir: state.championRankingSortDir,
@@ -6649,6 +6712,10 @@ function hasChampionRankingRange(selector, datasetKey, value) {
 function applyChampionRankingPrefs() {
   const saved = readChampionRankingPrefs();
   if (!saved) return;
+  // 版本号先按格式校验，是否在可选列表里等公告列表加载后再判断
+  if (typeof saved.version === 'string' && /^\d+\.\d+$/.test(saved.version)) {
+    state.championRankingVersion = saved.version;
+  }
   if (CHAMPION_RANKING_MODE_LABELS[saved.mode]) {
     state.championRankingMode = saved.mode;
   }
@@ -6691,6 +6758,22 @@ function syncChampionRankingControls() {
   if (els.championRankingAll) {
     els.championRankingAll.checked = state.championRankingShowAll;
   }
+  if (els.championRankingVersion) {
+    const current = state.championPatchVersions?.current ?? '';
+    const versions = (state.championPatchVersions?.versions ?? []).filter((item) =>
+      /^\d+\.\d+$/.test(item?.version ?? ''),
+    );
+    const options = versions.length
+      ? versions.map(
+          (item) =>
+            `<option value="${escapeHtml(item.version)}">${escapeHtml(
+              item.version === current ? `${item.version}（当前）` : item.version,
+            )}</option>`,
+        )
+      : ['<option value="">版本：当前</option>'];
+    els.championRankingVersion.innerHTML = options.join('');
+    els.championRankingVersion.value = activeChampionPatchVersion();
+  }
   if (els.championRankingType) {
     els.championRankingType.value = state.championRankingType;
   }
@@ -6719,7 +6802,7 @@ function openChampionRanking() {
   applyChampionRankingPrefs();
   syncChampionRankingControls();
   els.championRankingModal.classList.remove('hidden');
-  void loadChampionPatches();
+  void loadChampionPatchVersions();
   void loadChampionRanking();
 }
 
@@ -7490,6 +7573,13 @@ els.championRankingType?.addEventListener('change', () => {
   if (state.championRankingData.length) {
     renderChampionRanking(state.championRankingData, state.championRankingMode);
   }
+});
+els.championRankingVersion?.addEventListener('change', () => {
+  const value = els.championRankingVersion.value;
+  if (value === state.championRankingVersion) return;
+  state.championRankingVersion = value;
+  saveChampionRankingPrefs();
+  void loadChampionPatches();
 });
 els.championRankingPatch?.addEventListener('change', () => {
   const value = els.championRankingPatch.value;
