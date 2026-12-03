@@ -6260,11 +6260,7 @@ function championPatchTagsHtml(championId) {
   const id = Number(championId);
   if (!id) return '';
   const history = state.championPatchHistory;
-  if (!history) {
-    return state.championPatchHistoryLoading
-      ? '<span class="champion-patch-tag is-loading">读取改动…</span>'
-      : '';
-  }
+  if (!history) return '';
   const current = state.championPatchVersions?.current ?? '';
   const tags = [];
   for (const entry of history) {
@@ -6277,12 +6273,11 @@ function championPatchTagsHtml(championId) {
       `${version} 版本 · ${label} ${change.changes.length} 项${isCurrent ? '（当前）' : ''}`,
     ];
     for (const item of change.changes) lines.push(championPatchChangeLine(item));
-    const minor = version.split('.')[1] ?? version;
     const mark = CHAMPION_PATCH_DIRECTION_MARKS[change.direction] ?? '·';
     tags.push(
       `<span class="champion-patch-tag is-${change.direction}${
         isCurrent ? ' is-current' : ''
-      }" title="${escapeHtml(lines.join('\n'))}">${escapeHtml(`${minor}${mark}`)}</span>`,
+      }" title="${escapeHtml(lines.join('\n'))}">${escapeHtml(`${version}${mark}`)}</span>`,
     );
   }
   return tags.length ? `<span class="champion-patch-tags">${tags.join('')}</span>` : '';

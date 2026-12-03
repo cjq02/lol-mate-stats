@@ -1266,11 +1266,18 @@ body::before {
   align-items: center;
   gap: 3px;
   min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.champion-patch-tags::-webkit-scrollbar {
+  display: none;
 }
 
 .champion-patch-tag {
   flex: none;
-  padding: 1px 5px;
+  padding: 1px 4px;
   border: 1px solid transparent;
   border-radius: 5px;
   font-size: 9.5px;
@@ -1309,11 +1316,6 @@ body::before {
   box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.32);
 }
 
-.champion-patch-tag.is-loading {
-  color: var(--muted);
-  background: rgba(255, 255, 255, 0.04);
-  border-color: rgba(126, 163, 255, 0.16);
-}
 
 .champion-rank-overall-line {
   display: flex;
