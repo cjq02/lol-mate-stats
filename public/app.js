@@ -79,6 +79,7 @@ const els = {
   championRankingList: document.getElementById('champion-ranking-list'),
   championRankingMask: document.getElementById('champion-ranking-mask'),
   championRankingMaskText: document.getElementById('champion-ranking-mask-text'),
+  championRankingMaskTimer: document.getElementById('champion-ranking-mask-timer'),
   championRankingTabs: document.getElementById('champion-ranking-tabs'),
   championRankingRanges: document.getElementById('champion-ranking-ranges'),
   championRankingRangeScope: document.getElementById('champion-ranking-range-scope'),
@@ -6685,8 +6686,13 @@ function syncChampionRankingMask() {
   if (!els.championRankingMask) return;
   const texts = [...state.championRankingMasks.values()];
   els.championRankingMask.classList.toggle('hidden', texts.length === 0);
-  if (texts.length && els.championRankingMaskText) {
-    els.championRankingMaskText.textContent = texts[texts.length - 1];
+  if (texts.length) {
+    if (els.championRankingMaskText) {
+      els.championRankingMaskText.textContent = texts[texts.length - 1];
+    }
+    if (!state.championRankingTimer) startChampionRankingTimer();
+  } else {
+    stopChampionRankingTimer();
   }
 }
 
@@ -6706,16 +6712,15 @@ function clearChampionRankingMasks() {
   syncChampionRankingMask();
 }
 
-/** 启动英雄榜加载计时，每 100ms 刷新一次已用秒数 */
+/** 启动遮罩计时，每 100ms 刷新一次已用秒数；列表里的旧计时也同步 */
 function startChampionRankingTimer() {
   stopChampionRankingTimer();
   const startedAt = Date.now();
   const tick = () => {
-    const timer = els.championRankingList.querySelector(
-      '.champion-ranking-timer',
-    );
-    if (!timer) return;
-    timer.textContent = `${((Date.now() - startedAt) / 1000).toFixed(1)}s`;
+    const text = `${((Date.now() - startedAt) / 1000).toFixed(1)}s`;
+    if (els.championRankingMaskTimer) els.championRankingMaskTimer.textContent = text;
+    const inline = els.championRankingList?.querySelector('.champion-ranking-timer');
+    if (inline) inline.textContent = text;
   };
   tick();
   state.championRankingTimer = window.setInterval(tick, 100);
@@ -6736,7 +6741,6 @@ async function loadChampionRanking() {
     '<span>正在统计英雄平均分…</span>' +
     '<span class="champion-ranking-timer">0.0s</span>' +
     '</div>';
-  startChampionRankingTimer();
   try {
     const params = new URLSearchParams();
     if (mode !== 'all') params.set('mode', mode);
@@ -6773,7 +6777,6 @@ async function loadChampionRanking() {
     hideChampionRankingMask(maskKey);
     if (token === state.championRankingToken) {
       state.championRankingLoading = false;
-      stopChampionRankingTimer();
     }
   }
 }
