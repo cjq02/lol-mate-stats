@@ -3370,7 +3370,6 @@ button.type-radar-champion-row:focus-visible {
 .info-tip-patch-head {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: 8px;
   font-size: 11px;
   font-weight: 800;
@@ -3378,25 +3377,71 @@ button.type-radar-champion-row:focus-visible {
   color: #cbd8ff;
 }
 
+.info-tip-patch-title {
+  min-width: 0;
+}
+
+/* 不展开也能看出这个版本有没有改动、改了几项 */
+.info-tip-patch-badge {
+  margin-left: auto;
+  padding: 1px 7px;
+  border: 1px solid rgba(126, 163, 255, 0.18);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.05);
+  color: #a8b7d6;
+  font-size: 10px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.info-tip-patch.is-buff .info-tip-patch-badge {
+  border-color: rgba(94, 234, 212, 0.28);
+  background: rgba(94, 234, 212, 0.12);
+  color: #7ff5d8;
+}
+
+.info-tip-patch.is-nerf .info-tip-patch-badge {
+  border-color: rgba(255, 107, 129, 0.28);
+  background: rgba(255, 107, 129, 0.12);
+  color: #ffb3c0;
+}
+
+.info-tip-patch.is-mixed .info-tip-patch-badge {
+  border-color: rgba(245, 199, 106, 0.28);
+  background: rgba(245, 199, 106, 0.12);
+  color: #ffe0a3;
+}
+
+.info-tip-patch.is-none {
+  opacity: 0.55;
+}
+
+.info-tip-patch-summary {
+  margin-bottom: 1px;
+  color: #8fa2c8;
+  font-size: 10px;
+  font-weight: 600;
+}
+
 /* 历史版本收起时只留一行标题，点一下展开 */
-.info-tip-patches > .info-tip-patch > .info-tip-patch-head {
+.info-tip-patches > .info-tip-patch > summary.info-tip-patch-head {
   cursor: pointer;
   list-style: none;
   user-select: none;
 }
 
-.info-tip-patches > .info-tip-patch > .info-tip-patch-head::-webkit-details-marker {
+.info-tip-patches > .info-tip-patch > summary.info-tip-patch-head::-webkit-details-marker {
   display: none;
 }
 
-.info-tip-patches > .info-tip-patch > .info-tip-patch-head::after {
+.info-tip-patches > .info-tip-patch > summary.info-tip-patch-head::after {
   content: '▾';
   flex: none;
   color: #8294bd;
   transition: transform 0.15s ease;
 }
 
-.info-tip-patches > .info-tip-patch[open] > .info-tip-patch-head::after {
+.info-tip-patches > .info-tip-patch[open] > summary.info-tip-patch-head::after {
   transform: rotate(180deg);
 }
 
