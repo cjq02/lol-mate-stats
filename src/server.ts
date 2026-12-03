@@ -24,7 +24,11 @@ import {
   saveAiAnalysis,
   saveLiveAiAnalysis,
 } from './stats/store.js';
-import { getChampionPatchDigest } from './stats/patch-notes.js';
+import {
+  getChampionPatchDigest,
+  getChampionPatchVersionList,
+  normalizePatchVersion,
+} from './stats/patch-notes.js';
 import {
   DEFAULT_OVERALL_RANGE_SCOPE,
   DEFAULT_PLAYER_RANGE_SCOPE,
@@ -710,8 +714,19 @@ async function handleRequest(
     return;
   }
 
+  if (method === 'GET' && url.pathname === '/api/champion-patch-versions') {
+    const list = await getChampionPatchVersionList();
+    sendJson(res, 200, {
+      ok: true,
+      current: list?.current ?? '',
+      versions: list?.versions ?? [],
+    });
+    return;
+  }
+
   if (method === 'GET' && url.pathname === '/api/champion-patches') {
-    const digest = await getChampionPatchDigest();
+    const version = normalizePatchVersion(url.searchParams.get('version') ?? '');
+    const digest = await getChampionPatchDigest(version || undefined);
     sendJson(res, 200, {
       ok: true,
       patch: digest

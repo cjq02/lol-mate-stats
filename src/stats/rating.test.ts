@@ -37,7 +37,16 @@ import {
 } from './archive.js';
 import { championRole, championRoleProfile } from './champion-roles.js';
 import type { ChampionClass } from './champion-roles.js';
-import { classifyPatchDirection, championSectionHtml, parseChampionPatchSection, translatePatchLabel } from './patch-notes.js';
+import {
+  classifyPatchDirection,
+  championSectionHtml,
+  normalizePatchVersion,
+  parseChampionPatchSection,
+  parsePatchVersionSlugs,
+  patchSlugFromVersion,
+  patchVersionFromSlug,
+  translatePatchLabel,
+} from './patch-notes.js';
 import { premadeSizesByPuuid, premadeSizesFromGames } from './premade.js';
 import {
   detectSurrenderWarning,
@@ -4480,6 +4489,27 @@ test('改动字段名优先用中文译名，未收录的保留英文', () => {
   assert.equal(translatePatchLabel('Bonus Attack Damage Ratio'), '额外攻击力加成');
   assert.equal(translatePatchLabel('Monster Damage Modifier'), '野怪伤害系数');
   assert.equal(translatePatchLabel('Caustic Wounds'), 'Caustic Wounds');
+});
+
+test('公告索引页可解析出历史版本，版本号来回转换且去重', () => {
+  const html = `
+    <a href="/en-us/news/game-updates/league-of-legends-patch-26-23-notes">26.23</a>
+    <a href="/en-us/news/game-updates/league-of-legends-patch-26-22-notes">26.22</a>
+    <a href="/en-us/news/game-updates/league-of-legends-patch-26-23-notes">26.23</a>
+    <a href="/en-us/news/game-updates/league-of-legends-patch-26-12-notes">26.12</a>
+    <a href="/en-us/news/game-updates/league-of-legends-patch-mid-season-notes">其他公告</a>
+  `;
+  assert.deepEqual(
+    parsePatchVersionSlugs(html),
+    ['26.23', '26.22', '26.12'],
+    '同一版本在索引页出现多次时只保留一次，且按页面顺序排列',
+  );
+  assert.equal(patchVersionFromSlug('league-of-legends-patch-26-22-notes'), '26.22');
+  assert.equal(patchVersionFromSlug('league-of-legends-patch-mid-season-notes'), '');
+  assert.equal(patchSlugFromVersion('26.12'), 'league-of-legends-patch-26-12-notes');
+  assert.equal(patchSlugFromVersion('../../etc/passwd'), '', '非法版本号不能拼进公告路径');
+  assert.equal(normalizePatchVersion(' v26.23 '), '26.23');
+  assert.equal(normalizePatchVersion('26.23.1'), '', '只接受 x.y 版本号');
 });
 
 test('英雄榜场次口径只接受 champion / match，非法值回落到默认口径', () => {

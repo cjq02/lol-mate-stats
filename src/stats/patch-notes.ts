@@ -15,13 +15,17 @@ const PATCH_NOTES_LOCALE = 'en-us';
 const PATCH_NOTES_ORIGIN = 'https://www.leagueoflegends.com';
 const PATCH_NOTES_INDEX_URL = `${PATCH_NOTES_ORIGIN}/${PATCH_NOTES_LOCALE}/news/tags/patch-notes/`;
 const PATCH_NOTES_SLUG_PATTERN = /\/news\/game-updates\/(league-of-legends-patch-\d+-\d+-notes)/;
+const PATCH_NOTES_SLUG_PATTERN_GLOBAL =
+  /\/news\/game-updates\/(league-of-legends-patch-\d+-\d+-notes)/g;
+/** 版本下拉最多展示多少个历史版本，够覆盖最近一个赛季 */
+const MAX_PATCH_VERSIONS = 16;
 const PATCH_NOTES_SECTION_TITLE = 'Champions';
 
 const DDRAGON_VERSIONS_URL = 'https://ddragon.leagueoflegends.com/api/versions.json';
 const DDRAGON_CDN_ORIGIN = 'https://ddragon.leagueoflegends.com/cdn';
 const DDRAGON_CHAMPION_LOCALE = 'zh_CN';
 
-const REQUEST_TIMEOUT_MS = 8_000;
+const REQUEST_TIMEOUT_MS = 15_000;
 /** 公告和英雄表都按 6 小时缓存，版本更新当天最多晚 6 小时看到 */
 const DIGEST_TTL_MS = 6 * 60 * 60_000;
 /** 拉取失败后 10 分钟内不再重试，避免每次打开弹窗都卡一次 */
@@ -60,6 +64,20 @@ export interface ChampionPatchDigest {
   publishedAt: string;
   fetchedAt: number;
   champions: ChampionPatchChange[];
+}
+
+/** 版本下拉里的一项，版本公告索引页解析出来的版本概览 */
+export interface PatchVersionInfo {
+  version: string;
+  title: string;
+  url: string;
+  publishedAt: string;
+}
+
+/** 英雄改动可选版本列表；current 是最新公告的版本 */
+export interface ChampionPatchVersionList {
+  current: string;
+  versions: PatchVersionInfo[];
 }
 
 /** 解析后的原始公告条目，字段名保持英文，翻译在生成摘要时做 */
@@ -183,6 +201,38 @@ function parseSectionChanges(block: string): ParsedPatchChange[] {
 /** 该页面是否存在「Champions」段落；区分「本版本没有英雄改动」和「解析失败」 */
 export function championSectionHtml(html: string): string {
   return sliceChampionSection(html);
+}
+
+/** slug 里的 `26-12` 转成面板展示的版本号 `26.12` */
+export function patchVersionFromSlug(slug: string): string {
+  const match = slug.match(/^league-of-legends-patch-(\d+)-(\d+)-notes$/);
+  return match ? `${match[1]}.${match[2]}` : '';
+}
+
+/** 版本号反推公告 slug，用于拉取指定历史版本 */
+export function patchSlugFromVersion(version: string): string {
+  const match = version.trim().match(/^(\d+)\.(\d+)$/);
+  return match ? `league-of-legends-patch-${match[1]}-${match[2]}-notes` : '';
+}
+
+/** 前端传来的版本号只允许 x.y 形式，避免拼进 URL 后变成任意路径 */
+export function normalizePatchVersion(value: string): string {
+  const text = value.trim().replace(/^v/i, '');
+  return /^\d+\.\d+$/.test(text) ? text : '';
+}
+
+/** 从公告索引页提取版本列表；同一个版本在页面里会出现多次，需要去重 */
+export function parsePatchVersionSlugs(html: string): string[] {
+  const versions: string[] = [];
+  const seen = new Set<string>();
+  for (const match of html.matchAll(PATCH_NOTES_SLUG_PATTERN_GLOBAL)) {
+    const version = patchVersionFromSlug(match[1] ?? '');
+    if (!version || seen.has(version)) continue;
+    seen.add(version);
+    versions.push(version);
+    if (versions.length >= MAX_PATCH_VERSIONS) break;
+  }
+  return versions;
 }
 
 /** 解析公告正文，返回每个英雄的原始改动列表 */
@@ -512,15 +562,23 @@ function readPatchNotesPage(raw: string): PatchNotesPage {
   };
 }
 
-async function fetchDigest(): Promise<ChampionPatchDigest> {
-  const index = await fetchText(PATCH_NOTES_INDEX_URL);
-  const slug = index.match(PATCH_NOTES_SLUG_PATTERN)?.[1];
-  if (!slug) throw new Error('补丁列表里没有找到版本公告');
-  const url = `${PATCH_NOTES_ORIGIN}/${PATCH_NOTES_LOCALE}/news/game-updates/${slug}`;
+async function fetchDigest(slug?: string, versionHint = ''): Promise<ChampionPatchDigest> {
+  let resolvedSlug = slug;
+  if (!resolvedSlug) {
+    const index = await fetchText(PATCH_NOTES_INDEX_URL);
+    resolvedSlug = index.match(PATCH_NOTES_SLUG_PATTERN)?.[1];
+    if (!resolvedSlug) throw new Error('补丁列表里没有找到版本公告');
+  }
+  const url = `${PATCH_NOTES_ORIGIN}/${PATCH_NOTES_LOCALE}/news/game-updates/${resolvedSlug}`;
   const page = readPatchNotesPage(await fetchText(url));
+  // 部分历史公告的 fragmentId 是「patch 26.12」，统一成面板用的 26.12
+  const version =
+    normalizePatchVersion(page.version) ||
+    normalizePatchVersion(versionHint) ||
+    patchVersionFromSlug(resolvedSlug);
   const parsed = parseChampionPatchSection(page.html);
   if (!parsed.length && !championSectionHtml(page.html)) {
-    throw new Error(`${page.version || slug} 公告里没有找到英雄段落`);
+    throw new Error(`${version || resolvedSlug} 公告里没有找到英雄段落`);
   }
 
   const lookup = await loadChampionLookup();
@@ -547,7 +605,7 @@ async function fetchDigest(): Promise<ChampionPatchDigest> {
     throw new Error('英雄改动没能对上面板里的英雄');
   }
   return {
-    version: page.version,
+    version,
     title: page.title,
     url,
     publishedAt: page.publishedAt,
@@ -556,63 +614,167 @@ async function fetchDigest(): Promise<ChampionPatchDigest> {
   };
 }
 
-async function persistDigest(digest: ChampionPatchDigest): Promise<void> {
+async function fetchVersionList(): Promise<ChampionPatchVersionList> {
+  const index = await fetchText(PATCH_NOTES_INDEX_URL);
+  const versions = parsePatchVersionSlugs(index);
+  if (!versions.length) throw new Error('补丁列表里没有找到版本公告');
+  return {
+    current: versions[0]!,
+    versions: versions.map((version) => ({
+      version,
+      title: `Patch ${version} Notes`,
+      url: `${PATCH_NOTES_ORIGIN}/${PATCH_NOTES_LOCALE}/news/game-updates/${patchSlugFromVersion(version)}`,
+      publishedAt: '',
+    })),
+  };
+}
+
+interface DigestCacheEntry {
+  at: number;
+  digest: ChampionPatchDigest;
+}
+
+interface VersionListCacheEntry {
+  at: number;
+  list: ChampionPatchVersionList;
+}
+
+const digestCache = new Map<string, DigestCacheEntry>();
+const loading = new Map<string, Promise<ChampionPatchDigest | null>>();
+const failureAtByVersion = new Map<string, number>();
+let versionListCache: VersionListCacheEntry | null = null;
+let versionListLoading: Promise<ChampionPatchVersionList | null> | null = null;
+let versionListFailureAt = 0;
+let diskLoaded = false;
+
+function versionInfo(version: string): PatchVersionInfo {
+  return {
+    version,
+    title: `Patch ${version} Notes`,
+    url: `${PATCH_NOTES_ORIGIN}/${PATCH_NOTES_LOCALE}/news/game-updates/${patchSlugFromVersion(version)}`,
+    publishedAt: '',
+  };
+}
+
+/** 缓存里已有版本时，即使联网失败也能给出版本下拉 */
+function cachedVersionList(): ChampionPatchVersionList | null {
+  if (versionListCache) return versionListCache.list;
+  const versions = [...digestCache.keys()].sort((a, b) =>
+    b.localeCompare(a, undefined, { numeric: true }),
+  );
+  if (!versions.length) return null;
+  return { current: versions[0]!, versions: versions.map(versionInfo) };
+}
+
+async function persistDigests(): Promise<void> {
   try {
+    const versions: Record<string, ChampionPatchDigest> = {};
+    for (const [version, entry] of digestCache) versions[version] = entry.digest;
     await mkdir(dirname(DIGEST_CACHE_PATH), { recursive: true });
-    await writeFile(DIGEST_CACHE_PATH, JSON.stringify(digest), 'utf8');
+    await writeFile(DIGEST_CACHE_PATH, JSON.stringify({ versions }), 'utf8');
   } catch {
     /* 落盘失败只影响离线可用性，不影响面板 */
   }
 }
 
-async function readDiskDigest(): Promise<ChampionPatchDigest | null> {
+async function readDiskDigests(): Promise<void> {
   try {
-    const parsed = JSON.parse(await readFile(DIGEST_CACHE_PATH, 'utf8')) as ChampionPatchDigest;
-    if (!parsed?.version || !Array.isArray(parsed.champions)) return null;
-    return parsed;
+    const raw: unknown = JSON.parse(await readFile(DIGEST_CACHE_PATH, 'utf8'));
+    const parsed = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+    const add = (version: string, digest: ChampionPatchDigest): void => {
+      if (
+        version &&
+        digest?.version &&
+        Array.isArray(digest.champions) &&
+        !digestCache.has(version)
+      ) {
+        digestCache.set(version, { at: Number(digest.fetchedAt) || 0, digest });
+      }
+    };
+    const versions = parsed.versions;
+    if (versions && typeof versions === 'object' && !Array.isArray(versions)) {
+      for (const [version, digest] of Object.entries(versions)) {
+        add(version, digest as ChampionPatchDigest);
+      }
+    } else if (typeof parsed.version === 'string') {
+      // 兼容旧版单版本缓存文件
+      add(parsed.version, raw as ChampionPatchDigest);
+    }
   } catch {
-    return null;
+    /* 没有缓存或缓存损坏都从空开始 */
   }
 }
-
-let digestCache: { at: number; digest: ChampionPatchDigest } | null = null;
-let diskLoaded = false;
-let failureAt = 0;
-let loading: Promise<ChampionPatchDigest | null> | null = null;
 
 async function ensureDiskCache(): Promise<void> {
   if (diskLoaded) return;
   diskLoaded = true;
-  const cached = await readDiskDigest();
-  if (cached && !digestCache) digestCache = { at: cached.fetchedAt, digest: cached };
+  await readDiskDigests();
 }
 
 /**
- * 当前版本的英雄改动摘要。拉不到时返回上一次缓存（可能为空），
- * 不影响英雄排名本身。
+ * 版本下拉列表。拉不到公告索引时返回本地缓存过的版本，
+ * 一个都没有时返回 null，前端退化成只显示「当前版本」。
  */
-export async function getChampionPatchDigest(): Promise<ChampionPatchDigest | null> {
+export async function getChampionPatchVersionList(): Promise<ChampionPatchVersionList | null> {
   await ensureDiskCache();
   const now = Date.now();
-  if (digestCache && now - digestCache.at < DIGEST_TTL_MS) return digestCache.digest;
-  if (now - failureAt < RETRY_AFTER_FAILURE_MS) return digestCache?.digest ?? null;
-  if (!loading) {
-    loading = fetchDigest()
+  if (versionListCache && now - versionListCache.at < DIGEST_TTL_MS) return versionListCache.list;
+  if (now - versionListFailureAt < RETRY_AFTER_FAILURE_MS) return cachedVersionList();
+  if (!versionListLoading) {
+    versionListLoading = fetchVersionList()
+      .then((list) => {
+        versionListCache = { at: Date.now(), list };
+        return list;
+      })
+      .catch((error: unknown) => {
+        versionListFailureAt = Date.now();
+        const message = error instanceof Error ? error.message : String(error);
+        logTag('patch', `拉取版本列表失败，沿用本地缓存：${message}`);
+        return cachedVersionList();
+      })
+      .finally(() => {
+        versionListLoading = null;
+      });
+  }
+  return versionListLoading;
+}
+
+/**
+ * 指定版本的英雄改动摘要；不传版本时取最新公告。
+ * 拉不到时返回该版本上一次缓存（可能为空），不影响英雄排名本身。
+ */
+export async function getChampionPatchDigest(version?: string): Promise<ChampionPatchDigest | null> {
+  await ensureDiskCache();
+  const requested = normalizePatchVersion(version ?? '');
+  const current = requested || (await getChampionPatchVersionList())?.current || cachedVersionList()?.current || '';
+  if (!current) return null;
+  const cached = digestCache.get(current);
+  const now = Date.now();
+  if (cached && now - cached.at < DIGEST_TTL_MS) return cached.digest;
+  if (now - (failureAtByVersion.get(current) ?? 0) < RETRY_AFTER_FAILURE_MS) {
+    return cached?.digest ?? null;
+  }
+  let task = loading.get(current);
+  if (!task) {
+    const slug = patchSlugFromVersion(current);
+    if (!slug) return cached?.digest ?? null;
+    task = fetchDigest(slug, current)
       .then(async (digest) => {
-        digestCache = { at: Date.now(), digest };
-        await persistDigest(digest);
-        logTag('patch', `已更新 ${digest.version} 英雄改动（${digest.champions.length} 个英雄）`);
+        digestCache.set(current, { at: Date.now(), digest });
+        await persistDigests();
+        logTag('patch', `已更新 ${current} 英雄改动（${digest.champions.length} 个英雄）`);
         return digest;
       })
       .catch((error: unknown) => {
-        failureAt = Date.now();
+        failureAtByVersion.set(current, Date.now());
         const message = error instanceof Error ? error.message : String(error);
-        logTag('patch', `拉取版本公告失败，沿用本地缓存：${message}`);
-        return digestCache?.digest ?? null;
+        logTag('patch', `拉取 ${current} 版本公告失败，沿用本地缓存：${message}`);
+        return cached?.digest ?? null;
       })
       .finally(() => {
-        loading = null;
+        loading.delete(current);
       });
+    loading.set(current, task);
   }
-  return loading;
+  return task;
 }
