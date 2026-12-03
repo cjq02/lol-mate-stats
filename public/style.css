@@ -3347,22 +3347,71 @@ button.type-radar-champion-row:focus-visible {
   color: var(--muted);
 }
 
-/* 技能说明里的版本改动，颜色和榜上的加强 / 削弱标记一致 */
-.info-tip-patch {
+/* 技能说明里的多版本改动：整体限高滚动，避免弹窗被改动列表撑得很长 */
+.info-tip-patches {
   display: grid;
-  gap: 5px;
+  gap: 6px;
+  max-height: 190px;
   margin-bottom: 9px;
+  padding-right: 2px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.info-tip-patch {
+  margin-bottom: 0;
   padding: 8px 10px;
   border: 1px solid rgba(126, 163, 255, 0.2);
   border-radius: 10px;
   background: rgba(255, 255, 255, 0.03);
+  scrollbar-width: thin;
 }
 
 .info-tip-patch-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
   font-size: 11px;
   font-weight: 800;
   letter-spacing: 0.02em;
   color: #cbd8ff;
+}
+
+/* 历史版本收起时只留一行标题，点一下展开 */
+.info-tip-patches > .info-tip-patch > .info-tip-patch-head {
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+}
+
+.info-tip-patches > .info-tip-patch > .info-tip-patch-head::-webkit-details-marker {
+  display: none;
+}
+
+.info-tip-patches > .info-tip-patch > .info-tip-patch-head::after {
+  content: '▾';
+  flex: none;
+  color: #8294bd;
+  transition: transform 0.15s ease;
+}
+
+.info-tip-patches > .info-tip-patch[open] > .info-tip-patch-head::after {
+  transform: rotate(180deg);
+}
+
+.info-tip-patch-rows {
+  display: grid;
+  gap: 5px;
+  max-height: 150px;
+  margin-top: 6px;
+  padding-right: 2px;
+  overflow-y: auto;
+}
+
+.info-tip-patch.is-loading,
+.info-tip-patch.is-empty {
+  margin-bottom: 9px;
 }
 
 .info-tip-patch-row {

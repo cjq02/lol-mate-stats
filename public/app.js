@@ -418,6 +418,9 @@ const state = {
   /** 当前选中版本官方公告里的英雄加强/削弱，null 表示还没加载过 */
   championPatches: null,
   championPatchesLoading: false,
+  /** 最近多个版本的英雄改动，供英雄说明弹窗按版本折叠展示 */
+  championPatchHistory: null,
+  championPatchHistoryLoading: false,
   /** 英雄榜的版本改动过滤：all / buff / nerf / changed */
   championRankingPatch: CHAMPION_RANKING_DEFAULTS.championRankingPatch,
   /** 英雄榜的英雄类型过滤：all / type-tank / type-mage 等 */
@@ -711,35 +714,104 @@ function spellValuesText(values, suffix = '') {
   return `${unique.join(' / ')}${suffix}`;
 }
 
-/** 所选版本公告里这个英雄的改动，没有就返回 null */
-function championPatchEntry(championId) {
-  const id = Number(championId);
-  if (!id || !state.championPatches?.champions?.length) return null;
-  return (
-    state.championPatches.champions.find((item) => Number(item.championId) === id) ?? null
-  );
+/** 拉最近 3 个版本的英雄改动，外加榜单当前选中的版本；结果缓存到下次切换版本 */
+async function loadChampionPatchHistory() {
+  if (state.championPatchHistory || state.championPatchHistoryLoading) return;
+  state.championPatchHistoryLoading = true;
+  try {
+    const selected = activeChampionPatchVersion();
+    const [recentResponse, selectedResponse] = await Promise.all([
+      fetch('/api/champion-patches/recent?count=3'),
+      selected
+        ? fetch(`/api/champion-patches?version=${encodeURIComponent(selected)}`)
+        : Promise.resolve(null),
+    ]);
+    const recentPayload = await recentResponse.json().catch(() => ({}));
+    if (!recentResponse.ok || recentPayload?.ok === false) {
+      throw new Error(recentPayload?.error ?? `HTTP ${recentResponse.status}`);
+    }
+    const patches = Array.isArray(recentPayload?.patches) ? [...recentPayload.patches] : [];
+    if (selectedResponse) {
+      const selectedPayload = await selectedResponse.json().catch(() => ({}));
+      if (
+        selectedResponse.ok &&
+        selectedPayload?.ok !== false &&
+        selectedPayload?.patch &&
+        !patches.some((item) => item?.patch?.version === selectedPayload.patch.version)
+      ) {
+        patches.push({
+          patch: selectedPayload.patch,
+          champions: Array.isArray(selectedPayload.champions) ? selectedPayload.champions : [],
+        });
+      }
+    }
+    patches.sort((a, b) =>
+      String(b?.patch?.version ?? '').localeCompare(String(a?.patch?.version ?? ''), undefined, {
+        numeric: true,
+      }),
+    );
+    state.championPatchHistory = patches;
+  } catch {
+    state.championPatchHistory = [];
+  } finally {
+    state.championPatchHistoryLoading = false;
+  }
+  refreshChampionInfoTip();
 }
 
-/** 技能说明里补一段所选版本的加强 / 削弱 */
+/** 版本改动异步到位后，把当前打开着的英雄弹窗补上改动区 */
+function refreshChampionInfoTip() {
+  if (!infoTipAnchor || els.infoTip?.classList.contains('hidden')) return;
+  const champId = Number(infoTipAnchor.dataset.champId);
+  const info = champId ? state.championInfo[champId] : null;
+  if (!info) return;
+  infoTipToken += 1;
+  els.infoTip.innerHTML = championTipHtml(info, infoTipAnchor.getAttribute('title') ?? '');
+  placeTip(els.infoTip, infoTipAnchor);
+}
+
+/** 技能说明里的多版本改动：当前版本展开，历史版本默认收起 */
 function championPatchTipHtml(info) {
-  const entry = championPatchEntry(info?.id);
-  if (!entry) return '';
-  const label = CHAMPION_PATCH_DIRECTION_LABELS[entry.direction];
-  if (!label) return '';
-  const version = state.championPatches?.patch?.version ?? '';
-  const rows = (entry.changes ?? [])
-    .map((change) => {
-      const head = [change.section, change.label].filter(Boolean).join(' · ');
-      const values = `${change.before ?? ''} → ${change.after ?? ''}`;
-      return `<div class="info-tip-patch-row"><b>${escapeHtml(
-        head,
-      )}</b><span>${escapeHtml(values)}</span></div>`;
-    })
-    .join('');
-  return `<div class="info-tip-patch is-${entry.direction}">
-    <span class="info-tip-patch-head">${escapeHtml(
-      `${version ? `${version} 版本` : '本版本'} · ${label}`,
-    )}</span>${rows}</div>`;
+  const id = Number(info?.id);
+  if (!id) return '';
+  if (!state.championPatchHistory) {
+    return state.championPatchHistoryLoading
+      ? '<div class="info-tip-patch is-loading"><span class="info-tip-patch-head">正在读取最近版本改动…</span></div>'
+      : '';
+  }
+  const current = state.championPatchVersions?.current ?? '';
+  const sections = [];
+  for (const entry of state.championPatchHistory) {
+    const change = (entry?.champions ?? []).find((item) => Number(item?.championId) === id);
+    if (!change) continue;
+    const label = CHAMPION_PATCH_DIRECTION_LABELS[change.direction];
+    if (!label) continue;
+    const version = entry?.patch?.version ?? '';
+    const isCurrent = Boolean(version) && version === current;
+    const rows = (change.changes ?? [])
+      .map((item) => {
+        const head = [item.section, item.label].filter(Boolean).join(' · ');
+        const values = `${item.before ?? ''} → ${item.after ?? ''}`;
+        return `<div class="info-tip-patch-row"><b>${escapeHtml(
+          head,
+        )}</b><span>${escapeHtml(values)}</span></div>`;
+      })
+      .join('');
+    const title = `${version ? `${version} 版本` : '历史版本'} · ${label}${
+      isCurrent ? '（当前）' : ''
+    }`;
+    sections.push(
+      `<details class="info-tip-patch is-${change.direction}"${
+        isCurrent ? ' open' : ''
+      }><summary class="info-tip-patch-head">${escapeHtml(
+        title,
+      )}</summary><div class="info-tip-patch-rows">${rows}</div></details>`,
+    );
+  }
+  if (!sections.length) {
+    return '<div class="info-tip-patch is-empty"><span class="info-tip-patch-head">最近几个版本没有这个英雄的改动</span></div>';
+  }
+  return `<div class="info-tip-patches">${sections.join('')}</div>`;
 }
 
 /** 英雄：英雄名 + 官方角色 + 玩法标签 + 被动 + QWER（含每级冷却与消耗） */
@@ -871,6 +943,10 @@ async function showInfoTip(anchor) {
       info = await loadChampionInfo(id);
     }
     html = championTipHtml(info, anchorLabel);
+    // 第一次点英雄头像时后台拉最近几个版本的改动，到位后再补进弹窗
+    if (!state.championPatchHistory && !state.championPatchHistoryLoading) {
+      void loadChampionPatchHistory();
+    }
   } else {
     await loadItemDetails();
     html = itemTipHtml(id);
@@ -7617,6 +7693,8 @@ els.championRankingVersion?.addEventListener('change', () => {
   const value = els.championRankingVersion.value;
   if (value === state.championRankingVersion) return;
   state.championRankingVersion = value;
+  // 选中版本变了，下次点英雄头像时重新拉一遍改动列表
+  state.championPatchHistory = null;
   saveChampionRankingPrefs();
   void loadChampionPatches();
 });
