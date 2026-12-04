@@ -1270,8 +1270,9 @@ function applySnapshot(snapshot) {
   if (signature === state.snapshotSig) return;
   state.snapshotSig = signature;
   state.snapshot = snapshot;
-  render();
+  // 先重置上一局标记再渲染，避免阶段切换瞬间沿用上一阶段的旧徽章
   void loadPreviousGamePlayers();
+  render();
 }
 
 /* ------------------------------------------------------------------ */
