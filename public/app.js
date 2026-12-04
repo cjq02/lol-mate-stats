@@ -2055,10 +2055,10 @@ function buildCard(player, isLocal, options = {}) {
     return `<div class="champ-overall" title="${escapeHtml(
       `当前模式全体玩家在该英雄上的${windowText}${baselineText}`,
     )}">
-          <span class="champ-overall-label">该英雄全体</span>
+          <span class="champ-overall-label">全体</span>
           <span>胜率 <b>${winRatePct(championOverall.winRate)}</b>${winDelta}</span>
           <span>均分 <b>${num(championOverall.avgScore, 1)}</b>${scoreDelta}</span>
-          <span>平均排名 <b>${
+          <span>排名 <b>${
             Number(championOverall.avgRank) > 0
               ? `#${num(championOverall.avgRank, 1)}`
               : '-'
