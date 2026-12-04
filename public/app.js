@@ -361,6 +361,13 @@ function snapshotContext() {
 const state = {
   snapshot: null,
   snapshotSig: '',
+  /** 上一局玩家：puuid / 名字 -> 'ally' | 'enemy'；null 表示还没读到 */
+  previousGamePlayers: null,
+  /** 上一局的基本信息，供徽章悬停提示使用 */
+  previousGameInfo: null,
+  /** 已尝试读取上一局的阶段，阶段变化时重新读 */
+  previousGamePhaseKey: '',
+  previousGameToken: 0,
   live: false,
   refreshing: false,
   selfPuuid: '',
@@ -1264,6 +1271,133 @@ function applySnapshot(snapshot) {
   state.snapshotSig = signature;
   state.snapshot = snapshot;
   render();
+  void loadPreviousGamePlayers();
+}
+
+/* ------------------------------------------------------------------ */
+/* 上一局玩家标记：选人 / 对局阶段标出上局的队友和对手                  */
+/* ------------------------------------------------------------------ */
+
+/** 只有常驻的选人、对局面板才需要「上局出现过」标记 */
+function previousGameContextActive() {
+  return Boolean(state.snapshot?.inChampSelect || state.snapshot?.inGame);
+}
+
+/** 上一局里用来匹配玩家的键：优先 puuid，名字兜底（带 TAG 更稳） */
+function previousGamePlayerKeys(player) {
+  const keys = [];
+  if (player?.puuid) keys.push(String(player.puuid));
+  if (player?.displayName) {
+    const name = String(player.displayName);
+    if (player.tagLine) keys.push(`${name}#${player.tagLine}`);
+    keys.push(name);
+  }
+  return keys;
+}
+
+/** 玩家在上一局的身份：ally 同队 / enemy 对手；没出现返回空字符串 */
+function previousGameRoleOf(player) {
+  if (!previousGameContextActive() || !state.previousGamePlayers) return '';
+  for (const key of previousGamePlayerKeys(player)) {
+    const role = state.previousGamePlayers.get(key);
+    if (role) return role;
+  }
+  return '';
+}
+
+function formatPreviousGameTime(timestamp) {
+  const value = Number(timestamp);
+  if (!Number.isFinite(value) || value <= 0) return '';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '';
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${date.getMonth() + 1}/${date.getDate()} ${pad(date.getHours())}:${pad(
+    date.getMinutes(),
+  )}`;
+}
+
+function previousGameBadgeTitle(role) {
+  const info = state.previousGameInfo;
+  const parts = [`上一局${role === 'ally' ? '与你同队' : '与你交手'}`];
+  if (info?.queueName) parts.push(info.queueName);
+  const time = formatPreviousGameTime(info?.gameCreation);
+  if (time) parts.push(time);
+  return parts.join(' · ');
+}
+
+/** 上一局名单到位后，重建卡片让徽章出现；缓存里的 sig 也跟着失效 */
+function refreshPreviousGameBadges() {
+  if (!previousGameContextActive()) return;
+  cardCache.clear();
+  render();
+}
+
+/** 进入选人 / 对局阶段时读最近一局的 10 人名单，阶段切换后重读 */
+async function loadPreviousGamePlayers() {
+  const snapshot = state.snapshot;
+  const phaseKey = snapshot?.inGame
+    ? 'game'
+    : snapshot?.inChampSelect
+      ? 'champ'
+      : '';
+  if (!phaseKey) {
+    state.previousGamePhaseKey = '';
+    return;
+  }
+  if (state.previousGamePhaseKey === phaseKey) return;
+  state.previousGamePhaseKey = phaseKey;
+  const token = ++state.previousGameToken;
+  state.previousGamePlayers = null;
+  state.previousGameInfo = null;
+
+  try {
+    let game = null;
+    let gameId = 0;
+    try {
+      const response = await fetch('/api/me/matches?recent=1', { cache: 'no-store' });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok || payload?.ok === false) {
+        throw new Error(payload?.error ?? `HTTP ${response.status}`);
+      }
+      game = Array.isArray(payload.games) ? payload.games[0] : null;
+      gameId = Number(game?.gameId) || 0;
+    } catch {
+      /* 客户端战绩读不到时用本地存档兜底 */
+    }
+    if (!gameId) {
+      const response = await fetch('/api/archive/matches?limit=1', { cache: 'no-store' });
+      const payload = await response.json().catch(() => ({}));
+      if (response.ok && payload?.ok !== false) {
+        game = Array.isArray(payload.games) ? payload.games[0] : null;
+        gameId = Number(game?.gameId) || 0;
+      }
+    }
+    if (!gameId || token !== state.previousGameToken) return;
+
+    const response = await fetch(`/api/match/${gameId}?recent=1`, { cache: 'no-store' });
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok || payload?.ok === false) {
+      throw new Error(payload?.error ?? `HTTP ${response.status}`);
+    }
+    if (token !== state.previousGameToken) return;
+
+    const players = Array.isArray(payload.players) ? payload.players : [];
+    const map = new Map();
+    for (const player of players) {
+      const role = player?.isEnemy ? 'enemy' : 'ally';
+      for (const key of previousGamePlayerKeys(player)) map.set(key, role);
+    }
+    state.previousGamePlayers = map;
+    state.previousGameInfo = {
+      gameId,
+      queueName: game?.queueName ?? payload.queueName ?? '',
+      gameCreation: Number(game?.gameCreation) || 0,
+    };
+  } catch {
+    // 读不到上一局时不标任何徽章，不影响面板其余功能
+  } finally {
+    if (token === state.previousGameToken) refreshPreviousGameBadges();
+  }
 }
 
 function render() {
@@ -1318,12 +1452,16 @@ function renderBoard(players) {
     const isLocal = player.summonerId
       ? player.summonerId === localId
       : Boolean(localName && player.displayName === localName);
-    const sig = `${key}|${isLocal}|${JSON.stringify(player)}`;
+    const previousRole = previousGameRoleOf(player);
+    const sig = `${key}|${isLocal}|${previousRole}|${JSON.stringify(player)}`;
     const cached = cardCache.get(key);
     if (cached && cached.sig === sig) return cached.node;
     // 只有本局实时数据变化时，更新卡片里的实时区块即可；
     // 头像、历史战绩图标等静态内容保持不动，避免每 3 秒重建整块 DOM。
-    const staticSig = `${key}|${isLocal}|${JSON.stringify({ ...player, live: undefined })}`;
+    const staticSig = `${key}|${isLocal}|${previousRole}|${JSON.stringify({
+      ...player,
+      live: undefined,
+    })}`;
     if (cached && cached.staticSig === staticSig && updateCardLive(cached.node, player)) {
       cached.sig = sig;
       return cached.node;
@@ -1331,6 +1469,7 @@ function renderBoard(players) {
     const node = buildCard(player, isLocal, {
       liveView,
       champSelectView: Boolean(state.snapshot?.inChampSelect),
+      previousRole,
       context: snapshotContext(),
     });
     node.dataset.key = key;
@@ -2064,6 +2203,13 @@ function buildCard(player, isLocal, options = {}) {
           <span class="pos-pill">${escapeHtml(positionLabel(player, cardMode))}</span>
           ${!thisGame ? mainPositionHint(player, cardMode) : ''}
           ${player.isEnemy ? '<span class="side-badge enemy">敌方</span>' : ''}
+          ${
+            options.previousRole && !isLocal
+              ? `<span class="previous-badge ${options.previousRole}" title="${escapeHtml(
+                  previousGameBadgeTitle(options.previousRole),
+                )}">上局${options.previousRole === 'ally' ? '队友' : '对手'}</span>`
+              : ''
+          }
           ${
             Number(player.premadeSize) >= 2
               ? `<span class="premade-badge" title="${
