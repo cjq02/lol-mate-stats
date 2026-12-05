@@ -4087,6 +4087,19 @@ button.type-radar-champion-row:focus-visible {
   fill: #ffd166;
 }
 
+.timeline-team-line {
+  fill: none;
+  stroke: #9db3e8;
+  stroke-width: 1.6;
+  stroke-dasharray: 5 4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.timeline-team-dot {
+  fill: #9db3e8;
+}
+
 .timeline-gold-death {
   stroke: rgba(255, 107, 129, 0.55);
   stroke-width: 1;
@@ -4096,6 +4109,10 @@ button.type-radar-champion-row:focus-visible {
 
 .timeline-curve-legend i.gold {
   background: #ffd166;
+}
+
+.timeline-curve-legend i.team {
+  background: #9db3e8;
 }
 
 .timeline-curve-legend i.death {
