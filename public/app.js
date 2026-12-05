@@ -1326,6 +1326,41 @@ function previousGameBadgeTitle(role) {
   return parts.join(' · ');
 }
 
+/**
+ * 选人 / 对局卡片上的历史关系徽章：
+ * 上一局同队或交手优先显示「上局队友 / 上局对手」，
+ * 没有上一局关系时再用存档里的场次显示「同队过 / 交手过」。
+ */
+function historyRelationBadgesHtml(player, previousRole, isLocal) {
+  if (isLocal) return '';
+  const badges = [];
+  const withGames = Number(player.withMeGames) || 0;
+  const againstGames = Number(player.againstMeGames) || 0;
+  if (previousRole === 'ally') {
+    badges.push(
+      `<span class="previous-badge ally" title="${escapeHtml(
+        previousGameBadgeTitle('ally'),
+      )}">上局队友</span>`,
+    );
+  } else if (withGames > 0) {
+    badges.push(
+      `<span class="previous-badge ally" title="历史上一共同队 ${withGames} 场">同队过 ${withGames} 场</span>`,
+    );
+  }
+  if (previousRole === 'enemy') {
+    badges.push(
+      `<span class="previous-badge enemy" title="${escapeHtml(
+        previousGameBadgeTitle('enemy'),
+      )}">上局对手</span>`,
+    );
+  } else if (againstGames > 0) {
+    badges.push(
+      `<span class="previous-badge enemy" title="历史上一共交手 ${againstGames} 场">交手过 ${againstGames} 场</span>`,
+    );
+  }
+  return badges.join('');
+}
+
 /** 上一局名单到位后，重建卡片让徽章出现；缓存里的 sig 也跟着失效 */
 function refreshPreviousGameBadges() {
   if (!previousGameContextActive()) return;
@@ -2204,13 +2239,7 @@ function buildCard(player, isLocal, options = {}) {
           <span class="pos-pill">${escapeHtml(positionLabel(player, cardMode))}</span>
           ${!thisGame ? mainPositionHint(player, cardMode) : ''}
           ${player.isEnemy ? '<span class="side-badge enemy">敌方</span>' : ''}
-          ${
-            options.previousRole && !isLocal
-              ? `<span class="previous-badge ${options.previousRole}" title="${escapeHtml(
-                  previousGameBadgeTitle(options.previousRole),
-                )}">上局${options.previousRole === 'ally' ? '队友' : '对手'}</span>`
-              : ''
-          }
+          ${historyRelationBadgesHtml(player, options.previousRole, isLocal)}
           ${
             Number(player.premadeSize) >= 2
               ? `<span class="premade-badge" title="${
@@ -3602,6 +3631,9 @@ function matchRow(game, showScore) {
   const withMeBadge = game.withMe
     ? '<span class="mate-badge" title="这局和你同队">同队</span>'
     : '';
+  const againstMeBadge = game.againstMe
+    ? '<span class="mate-badge enemy" title="这局和你是对手">对手</span>'
+    : '';
   const bestBadge = bestTag
     ? `<span class="best-badge ${bestTag === 'MVP' ? 'mvp' : 'svp'}">${bestTag}</span>`
     : '';
@@ -3618,7 +3650,7 @@ function matchRow(game, showScore) {
       game.championId,
       game.championName,
       'sm',
-    )}<b>${escapeHtml(game.championName ?? '未知英雄')}</b>${withMeBadge}${selfAfkBadge}${bestBadge}${selfBadBadge}<small>${escapeHtml(
+    )}<b>${escapeHtml(game.championName ?? '未知英雄')}</b>${withMeBadge}${againstMeBadge}${selfAfkBadge}${bestBadge}${selfBadBadge}<small>${escapeHtml(
       game.queueName ?? '',
     )} · ${durationMin} 分钟 · ${formatGameTime(game.gameCreation)}${
       displayTags?.length ? ` · ${matchFlagsHtml(displayTags)}` : ''

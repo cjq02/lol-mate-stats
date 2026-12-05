@@ -26,6 +26,7 @@ import {
   getPlayerChampionUsages,
   getPlayerRecentAnalyzedGames,
   getPlayerMatchRanksBatch,
+  getPlayerRelations,
   type PlayerHistorySample,
 } from './archive.js';
 import { currentQueueGroup, gameQueueGroup, modeFromQueue, queueGroupName } from './constants.js';
@@ -106,6 +107,11 @@ export class ReportCollector {
   private readonly championUsageCache = new Map<
     string,
     { at: number; usage?: ChampionUsage }
+  >();
+  /** 和本人同队 / 交手的场次，按「本人 puuid:对方 puuid」缓存 */
+  private readonly relationCache = new Map<
+    string,
+    { at: number; withMeGames: number; againstMeGames: number }
   >();
   private championMap: Map<number, ChampionSummary> | null = null;
   private championMapAt = 0;
@@ -663,6 +669,7 @@ export class ReportCollector {
     });
 
     await this.attachHistoryInsights(reports, context?.mode);
+    await this.attachPlayerRelations(reports);
     return reports;
   }
 
@@ -834,6 +841,7 @@ export class ReportCollector {
     });
 
     await this.attachHistoryInsights(reports, context?.mode);
+    await this.attachPlayerRelations(reports);
     return reports;
   }
 
@@ -1273,6 +1281,57 @@ export class ReportCollector {
   }
 
   /**
+   * 补上“和本人同队 / 交手过”的历史场次，选人和对局卡片用。
+   * 只统计正常对局，5 分钟内缓存，避免对局中每 3 秒重复查库。
+   */
+  private async attachPlayerRelations(reports: PlayerReport[]): Promise<void> {
+    const targets = reports.filter((report) => report.puuid && !report.isBot);
+    if (!targets.length) return;
+    const viewer = await this.resolveSelfPuuid();
+    if (!viewer) return;
+
+    const now = Date.now();
+    const TTL = 5 * 60_000;
+    const missing = [
+      ...new Set(
+        targets
+          .map((report) => report.puuid as string)
+          .filter((puuid) => puuid && puuid !== viewer)
+          .filter((puuid) => {
+            const cached = this.relationCache.get(`${viewer}:${puuid}`);
+            return !cached || now - cached.at > TTL;
+          }),
+      ),
+    ];
+    if (missing.length) {
+      const relations = await getPlayerRelations(viewer, missing);
+      for (const puuid of missing) {
+        const relation = relations.get(puuid);
+        this.relationCache.set(`${viewer}:${puuid}`, {
+          at: now,
+          withMeGames: relation?.withMeGames ?? 0,
+          againstMeGames: relation?.againstMeGames ?? 0,
+        });
+      }
+    }
+    for (const report of targets) {
+      const relation = report.puuid
+        ? this.relationCache.get(`${viewer}:${report.puuid}`)
+        : undefined;
+      report.withMeGames = relation?.withMeGames ?? 0;
+      report.againstMeGames = relation?.againstMeGames ?? 0;
+    }
+  }
+
+  /** 尽量拿到当前登录账号的 puuid；选人阶段已有，对局中兜底问一次客户端 */
+  private async resolveSelfPuuid(): Promise<string | undefined> {
+    if (this.selfPuuid) return this.selfPuuid;
+    const summoner = await this.api.getCurrentSummoner().catch(() => null);
+    this.selfPuuid = summoner?.puuid;
+    return this.selfPuuid;
+  }
+
+  /**
    * 补上当前英雄的个人熟练度和全体强度。
    * 选人阶段锁定/更换英雄后只需重跑这一段，不必重新拉取队友战绩。
    */
@@ -1361,7 +1420,10 @@ export class ReportCollector {
                 )?.teamId,
               )
             : 0;
-          if (selfTeamId && selfTeamId === result.teamId) result.withMe = true;
+          if (selfTeamId) {
+            if (selfTeamId === result.teamId) result.withMe = true;
+            else result.againstMe = true;
+          }
         }
         return withMatchFlags(game, result, championMap, summoner.puuid ?? '', scoreMap);
       })

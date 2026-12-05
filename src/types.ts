@@ -252,6 +252,8 @@ export interface AnalyzedGame {
   teamId?: number;
   /** 这局是否和当前登录账号同队；查看他人战绩列表时用于标注「同队」 */
   withMe?: boolean;
+  /** 这局是否和当前登录账号交手（同局不同队）；查看他人战绩列表时用于标注「对手」 */
+  againstMe?: boolean;
   gameCreation: number;
   durationMin: number;
   championId: number;
@@ -977,6 +979,10 @@ export interface PlayerReport {
   premadeSize?: number;
   /** 开黑标记来源：session 为当前对局/选人信息，history 为最近同队同局推断 */
   premadeSource?: 'session' | 'history';
+  /** 历史存档里和本人同队过的场次；选人 / 对局卡片用于标「同队过」 */
+  withMeGames?: number;
+  /** 历史存档里和本人交手过的场次；选人 / 对局卡片用于标「交手过」 */
+  againstMeGames?: number;
   /** 近期优势投降 / 连败特征；选人阶段用于避坑提示 */
   surrenderRisk?: SurrenderRisk;
   /** 近期综合评分 0-100，取不到战绩时为 null */

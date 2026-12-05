@@ -72,6 +72,8 @@ export interface ArchivedMatch {
   rankTotal?: number;
   /** 这局是否和查询者同队；查看他人战绩列表时用于标注「同队」 */
   withMe?: boolean;
+  /** 这局是否和查询者交手（同局不同队）；用于标注「对手」 */
+  againstMe?: boolean;
   tags: string[];
 }
 
@@ -659,6 +661,53 @@ export async function getPlayerMatchTags(
     }
   } catch {
     /* 查询失败时按无标签处理 */
+  }
+  return result;
+}
+
+export interface PlayerRelation {
+  /** 和查询者同队的场次 */
+  withMeGames: number;
+  /** 和查询者交手（同局不同队）的场次 */
+  againstMeGames: number;
+}
+
+/**
+ * 批量统计这些玩家和本人同队 / 交手的场次。
+ * 选人阶段和对局中用于在卡片上标出「同队过 / 交手过」的老熟人。
+ */
+export async function getPlayerRelations(
+  viewerPuuid: string,
+  puuids: string[],
+): Promise<Map<string, PlayerRelation>> {
+  const result = new Map<string, PlayerRelation>();
+  const ids = [...new Set(puuids.filter((id) => id && id !== viewerPuuid))];
+  const db = await getDb();
+  if (!db || !viewerPuuid || !ids.length) return result;
+
+  try {
+    const placeholders = ids.map(() => '?').join(',');
+    const [rows] = await db.query<RowDataPacket[]>(
+      `SELECT p.puuid,
+              SUM(CASE WHEN p.team_id = me.team_id THEN 1 ELSE 0 END) AS with_me_games,
+              SUM(CASE WHEN p.team_id <> me.team_id THEN 1 ELSE 0 END) AS against_me_games
+       FROM match_participants p
+       JOIN match_participants me ON me.game_id = p.game_id AND me.puuid = ?
+       JOIN matches m ON m.game_id = p.game_id
+       WHERE p.puuid IN (${placeholders})
+         AND m.duration_seconds > 300
+         AND COALESCE(m.game_mode, '') <> 'PRACTICETOOL'
+       GROUP BY p.puuid`,
+      [viewerPuuid, ...ids],
+    );
+    for (const row of rows) {
+      result.set(String(row.puuid), {
+        withMeGames: Number(row.with_me_games) || 0,
+        againstMeGames: Number(row.against_me_games) || 0,
+      });
+    }
+  } catch {
+    /* 查询失败时不标注历史关系 */
   }
   return result;
 }
@@ -2121,13 +2170,17 @@ export async function getPlayerMatches(
               EXISTS (
                 SELECT 1 FROM match_participants me
                 WHERE me.game_id = m.game_id AND me.puuid = ? AND me.team_id = p.team_id
-              ) AS with_me
+              ) AS with_me,
+              EXISTS (
+                SELECT 1 FROM match_participants me
+                WHERE me.game_id = m.game_id AND me.puuid = ? AND me.team_id <> p.team_id
+              ) AS against_me
        FROM match_participants p
        JOIN matches m ON m.game_id = p.game_id
        WHERE ${conditions.join(' AND ')}
        ORDER BY m.game_creation DESC, m.game_id DESC
        LIMIT ? OFFSET ?`,
-      [viewer, ...params, limit, effectiveOffset],
+      [viewer, viewer, ...params, limit, effectiveOffset],
     );
 
     const gameIds = [...new Set(rows.map((row) => Number(row.game_id)))];
@@ -2179,6 +2232,7 @@ export async function getPlayerMatches(
         rank: rank?.rank,
         rankTotal: rank?.total,
         withMe: Boolean(viewer) && Number(row.with_me) === 1,
+        againstMe: Boolean(viewer) && Number(row.against_me) === 1,
         tags,
       };
     });
@@ -2240,13 +2294,17 @@ export async function getPlayerRecentAnalyzedGames(
               EXISTS (
                 SELECT 1 FROM match_participants me
                 WHERE me.game_id = m.game_id AND me.puuid = ? AND me.team_id = p.team_id
-              ) AS with_me
+              ) AS with_me,
+              EXISTS (
+                SELECT 1 FROM match_participants me
+                WHERE me.game_id = m.game_id AND me.puuid = ? AND me.team_id <> p.team_id
+              ) AS against_me
        FROM match_participants p
        JOIN matches m ON m.game_id = p.game_id
        WHERE ${conditions.join(' AND ')}
        ORDER BY m.game_creation DESC, m.game_id DESC
        LIMIT ?`,
-      [viewer, ...params, safeLimit],
+      [viewer, viewer, ...params, safeLimit],
     );
     if (!rows.length) return [];
 
@@ -2325,6 +2383,7 @@ export async function getPlayerRecentAnalyzedGames(
           position: archiveLane(row.position),
           score,
           withMe: Boolean(viewer) && Number(row.with_me) === 1,
+          againstMe: Boolean(viewer) && Number(row.against_me) === 1,
           tags: parseTagList(row.tags as string | null),
         },
       ];
