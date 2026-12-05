@@ -795,7 +795,7 @@ function refreshChampionInfoTip() {
   placeTip(els.infoTip, infoTipAnchor);
 }
 
-/** 技能说明里的多版本改动：每行标出有无改动，当前版本展开、其余收起 */
+/** 技能说明里的多版本改动：只显示有改动的版本，当前版本展开、其余收起 */
 function championPatchTipHtml(info) {
   const id = Number(info?.id);
   if (!id) return '';
@@ -815,21 +815,15 @@ function championPatchTipHtml(info) {
     }`;
     const change = (entry?.champions ?? []).find((item) => Number(item?.championId) === id);
     const items = change?.changes ?? [];
-    const direction = items.length
-      ? CHAMPION_PATCH_DIRECTION_LABELS[change?.direction] ?? '改动'
-      : '';
+    // 没有改动的版本直接跳过，不占弹窗位置
+    if (!items.length) continue;
+    changed += 1;
+    const direction = CHAMPION_PATCH_DIRECTION_LABELS[change?.direction] ?? '改动';
     const headInner = `<span class="info-tip-patch-title">${escapeHtml(
       versionText,
-    )}</span><span class="info-tip-patch-badge">${
-      items.length ? escapeHtml(`${direction} ${items.length} 项`) : '无改动'
-    }</span>`;
-    if (!items.length) {
-      sections.push(
-        `<div class="info-tip-patch is-none"><span class="info-tip-patch-head">${headInner}</span></div>`,
-      );
-      continue;
-    }
-    changed += 1;
+    )}</span><span class="info-tip-patch-badge">${escapeHtml(
+      `${direction} ${items.length} 项`,
+    )}</span>`;
     const rows = items
       .map((item) => {
         const label = [item.section, item.label].filter(Boolean).join(' · ');
@@ -849,7 +843,7 @@ function championPatchTipHtml(info) {
     return '<div class="info-tip-patch is-empty"><span class="info-tip-patch-head">最近几个版本没有这个英雄的改动</span></div>';
   }
   const summary = `<div class="info-tip-patch-summary">最近 ${
-    sections.length
+    state.championPatchHistory.length
   } 个版本 · ${changed} 个有改动</div>`;
   return `<div class="info-tip-patches">${summary}${sections.join('')}</div>`;
 }
