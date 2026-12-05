@@ -2907,6 +2907,12 @@ button.type-radar-champion-row:focus-visible {
   white-space: nowrap;
 }
 
+.mate-badge.enemy {
+  color: #ffd0a6;
+  border-color: rgba(251, 146, 60, 0.38);
+  background: rgba(251, 146, 60, 0.12);
+}
+
 .detail-bad-badge.bad {
   color: #ff8b4d;
 }
