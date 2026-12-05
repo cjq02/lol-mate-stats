@@ -4070,6 +4070,39 @@ button.type-radar-champion-row:focus-visible {
   fill: #ff8fa0;
 }
 
+/* 个人经济曲线：金色，阵亡用红色虚线标出 */
+.timeline-gold-area {
+  fill: rgba(255, 209, 102, 0.08);
+}
+
+.timeline-gold-line {
+  fill: none;
+  stroke: #ffd166;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.timeline-gold-dot {
+  fill: #ffd166;
+}
+
+.timeline-gold-death {
+  stroke: rgba(255, 107, 129, 0.55);
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+  pointer-events: stroke;
+}
+
+.timeline-curve-legend i.gold {
+  background: #ffd166;
+}
+
+.timeline-curve-legend i.death {
+  border-top: 1px dashed rgba(255, 107, 129, 0.8);
+  background: transparent;
+}
+
 .timeline-curve-label {
   fill: var(--muted-2);
   font-size: 9.5px;
