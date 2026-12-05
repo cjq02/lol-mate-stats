@@ -6,6 +6,7 @@ import type {
   MatchTimelineEvent,
   MatchTimelineLife,
   MatchTimelinePlayer,
+  MatchTimelinePlayerSnapshot,
   MatchTimelineSeriesPoint,
   RawGame,
   RawGameTimeline,
@@ -418,15 +419,20 @@ function buildTeamSeries(
     const timestamp = toNumber(frame.timestamp);
     if (timestamp <= 0 || (durationMs > 0 && timestamp > durationMs + 60_000)) continue;
     const totals = new Map<number, { gold: number; xp: number }>();
+    const players: MatchTimelinePlayerSnapshot[] = [];
     for (const [participantId, participantFrame] of Object.entries(
       frame.participantFrames ?? {},
     )) {
-      const teamId = teamByParticipant.get(toNumber(participantId));
+      const id = toNumber(participantId);
+      const teamId = teamByParticipant.get(id);
       if (teamId === undefined) continue;
+      const gold = toNumber(participantFrame.totalGold);
+      const xp = toNumber(participantFrame.xp);
       const total = totals.get(teamId) ?? { gold: 0, xp: 0 };
-      total.gold += toNumber(participantFrame.totalGold);
-      total.xp += toNumber(participantFrame.xp);
+      total.gold += gold;
+      total.xp += xp;
       totals.set(teamId, total);
+      players.push({ participantId: id, gold: Math.round(gold), xp: Math.round(xp) });
     }
     if (!totals.size) continue;
     byTime.set(timestamp, {
@@ -438,6 +444,7 @@ function buildTeamSeries(
           gold: Math.round(total.gold),
           xp: Math.round(total.xp),
         })),
+      players: players.sort((a, b) => a.participantId - b.participantId),
     });
   }
   return [...byTime.values()].sort((a, b) => a.timestampMs - b.timestampMs);

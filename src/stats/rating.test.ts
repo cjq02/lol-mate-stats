@@ -4320,7 +4320,7 @@ test('击杀事件也会重置空闲和原地不动计时', () => {
   assert.equal(self.maxStationaryMs, 60_000, '击杀也应重置原地不动计时');
 });
 
-test('时间线汇总双方经济/经验曲线和推塔事件', () => {
+test('时间线汇总双方经济/经验、个人经济和推塔事件', () => {
   const game: RawGame = {
     gameId: 48,
     gameDuration: 120,
@@ -4374,12 +4374,24 @@ test('时间线汇总双方经济/经验曲线和推塔事件', () => {
       { teamId: 100, gold: 1500, xp: 150 },
       { teamId: 200, gold: 1200, xp: 120 },
     ],
+    players: [
+      { participantId: 1, gold: 1000, xp: 100 },
+      { participantId: 2, gold: 500, xp: 50 },
+      { participantId: 3, gold: 800, xp: 80 },
+      { participantId: 4, gold: 400, xp: 40 },
+    ],
   });
   assert.deepEqual(timeline.series?.[1], {
     timestampMs: 120_000,
     teams: [
       { teamId: 100, gold: 3500, xp: 350 },
       { teamId: 200, gold: 2700, xp: 270 },
+    ],
+    players: [
+      { participantId: 1, gold: 2500, xp: 250 },
+      { participantId: 2, gold: 1000, xp: 100 },
+      { participantId: 3, gold: 1800, xp: 180 },
+      { participantId: 4, gold: 900, xp: 90 },
     ],
   });
   assert.equal(timeline.buildings?.length, 1);

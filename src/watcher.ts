@@ -1098,46 +1098,59 @@ export class LiveSource implements DataSource {
     gameId: number,
   ): Promise<{ timeline: MatchTimeline; cached: boolean }> {
     const cached = await getSavedMatchTimeline(gameId);
-    if (cached) {
+    const needsPlayerSeries = Boolean(cached && !hasPlayerSeries(cached));
+    if (cached && !needsPlayerSeries) {
       logTag('match', `[${gameId}] 命中本局时间线缓存`);
       return { timeline: cached, cached: true };
     }
 
     const api = await this.ensureApi();
-    if (!api) throw new ClientNotFoundError('未检测到正在运行的英雄联盟客户端');
+    if (!api) {
+      if (cached) return { timeline: cached, cached: true };
+      throw new ClientNotFoundError('未检测到正在运行的英雄联盟客户端');
+    }
 
-    logTag('match', `[${gameId}] 读取本局时间线…`);
-    const game = await api.getGame(gameId);
-    let raw: RawGameTimeline;
     try {
-      raw = await api.getGameTimeline(gameId);
-    } catch {
-      throw new Error('客户端没有返回这局的时间线（对局过旧或数据已清理）');
-    }
-    if (!raw.frames?.length) {
-      throw new Error('这局的时间线为空（对局过旧或数据已清理）');
-    }
+      logTag('match', `[${gameId}] 读取本局时间线…`);
+      const game = await api.getGame(gameId);
+      let raw: RawGameTimeline;
+      try {
+        raw = await api.getGameTimeline(gameId);
+      } catch {
+        throw new Error('客户端没有返回这局的时间线（对局过旧或数据已清理）');
+      }
+      if (!raw.frames?.length) {
+        throw new Error('这局的时间线为空（对局过旧或数据已清理）');
+      }
 
-    const championMap = await api
-      .getChampionMap()
-      .catch(() => new Map<number, ChampionSummary>());
-    const championNames = new Map<number, string>();
-    for (const [championId, champion] of championMap) {
-      championNames.set(championId, champion.name);
-    }
+      const championMap = await api
+        .getChampionMap()
+        .catch(() => new Map<number, ChampionSummary>());
+      const championNames = new Map<number, string>();
+      for (const [championId, champion] of championMap) {
+        championNames.set(championId, champion.name);
+      }
 
-    const timeline = parseMatchTimeline(game, raw, championNames);
-    if (!timeline.gameId) timeline.gameId = gameId;
-    if (!timeline.players.length) {
-      throw new Error('这局的时间线没有玩家数据（对局过旧或数据已清理）');
-    }
+      const timeline = parseMatchTimeline(game, raw, championNames);
+      if (!timeline.gameId) timeline.gameId = gameId;
+      if (!timeline.players.length) {
+        throw new Error('这局的时间线没有玩家数据（对局过旧或数据已清理）');
+      }
 
-    await saveMatchTimeline(timeline);
-    logTag(
-      'match',
-      `[${gameId}] 本局时间线读取完成：${timeline.players.length} 人，已写入存档`,
-    );
-    return { timeline, cached: false };
+      await saveMatchTimeline(timeline);
+      logTag(
+        'match',
+        `[${gameId}] 本局时间线读取完成：${timeline.players.length} 人，已写入存档`,
+      );
+      return { timeline, cached: false };
+    } catch (error) {
+      // 旧缓存还没有个人经济曲线；客户端也读不到这局时继续用旧缓存，不影响其它内容
+      if (cached) {
+        logTag('match', `[${gameId}] 时间线旧缓存缺少个人经济曲线，客户端也不可用，继续用旧缓存`);
+        return { timeline: cached, cached: true };
+      }
+      throw error;
+    }
   }
 
   /** 读取或补算“我的战绩”每场的评分，并用完整对局补算坑/逃跑标记 */
@@ -2534,6 +2547,13 @@ function statsOf(participant: RawParticipant | undefined): RawStats {
   const nested = participant.stats;
   if (nested && Object.keys(nested).length) return nested;
   return participant as RawStats;
+}
+
+/** 时间线缓存里是否已经带每分钟个人经济；旧缓存没有，用来决定要不要重新读一次 */
+function hasPlayerSeries(timeline: MatchTimeline): boolean {
+  return (timeline.series ?? []).some(
+    (point) => Array.isArray(point.players) && point.players.length > 0,
+  );
 }
 
 export async function waitForClient(options: LiveSourceOptions = {}): Promise<LiveSource> {

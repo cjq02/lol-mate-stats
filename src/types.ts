@@ -871,9 +871,18 @@ export interface MatchTimelineTeamSnapshot {
   xp: number;
 }
 
+/** 某个时间点单个玩家的总经济/经验，用于个人经济曲线 */
+export interface MatchTimelinePlayerSnapshot {
+  participantId: number;
+  gold: number;
+  xp: number;
+}
+
 export interface MatchTimelineSeriesPoint {
   timestampMs: number;
   teams: MatchTimelineTeamSnapshot[];
+  /** 每个玩家的总经济/经验；旧缓存可能没有 */
+  players?: MatchTimelinePlayerSnapshot[];
 }
 
 /** 推塔/水晶等建筑事件，teamId 表示推掉建筑的队伍 */

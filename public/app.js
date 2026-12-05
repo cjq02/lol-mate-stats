@@ -5598,6 +5598,116 @@ function timelineBuildingLabel(building) {
   return '建筑';
 }
 
+/** 选中玩家每分钟的总经济；旧时间线没有 players 字段时返回空 */
+function timelinePlayerGoldPoints(timeline, player) {
+  const id = Number(player?.participantId);
+  if (!id) return [];
+  const series = Array.isArray(timeline?.series) ? timeline.series : [];
+  const points = [];
+  for (const point of series) {
+    const entry = (Array.isArray(point?.players) ? point.players : []).find(
+      (item) => Number(item.participantId) === id,
+    );
+    if (!entry) continue;
+    points.push({
+      timestampMs: Number(point.timestampMs) || 0,
+      gold: Math.max(0, Number(entry.gold) || 0),
+    });
+  }
+  return points.sort((a, b) => a.timestampMs - b.timestampMs);
+}
+
+/** 单个玩家的总经济曲线；和双方经济差曲线分开，切到谁就画谁 */
+function timelinePlayerCurveHtml(timeline, player) {
+  const points = timelinePlayerGoldPoints(timeline, player);
+  if (points.length < 2) return '';
+  const last = points[points.length - 1];
+  const durationMs = Math.max(
+    Number(timeline.durationMs) || 0,
+    last.timestampMs,
+    1,
+  );
+  const maxGold = Math.max(1000, ...points.map((point) => point.gold));
+  const step = maxGold > 16000 ? 4000 : maxGold > 6000 ? 2000 : 1000;
+  const bound = Math.max(step, Math.ceil(maxGold / step) * step);
+  const width = 760;
+  const plot = { left: 40, right: width - 12, top: 16, bottom: 118 };
+  const x = (timestampMs) =>
+    plot.left +
+    (Math.min(durationMs, Math.max(0, timestampMs)) / durationMs) *
+      (plot.right - plot.left);
+  const y = (gold) =>
+    plot.bottom -
+    (Math.max(0, Math.min(bound, gold)) / bound) * (plot.bottom - plot.top);
+  const path = points
+    .map(
+      (point, index) =>
+        `${index ? 'L' : 'M'}${x(point.timestampMs).toFixed(1)},${y(
+          point.gold,
+        ).toFixed(1)}`,
+    )
+    .join(' ');
+  const first = points[0];
+  const area = `M${x(first.timestampMs).toFixed(1)},${plot.bottom} L${points
+    .map((point) => `${x(point.timestampMs).toFixed(1)},${y(point.gold).toFixed(1)}`)
+    .join(' L')} L${x(last.timestampMs).toFixed(1)},${plot.bottom} Z`;
+
+  const deaths = (Array.isArray(player.lives) ? player.lives : [])
+    .map((life) => Number(life.death?.timestampMs) || 0)
+    .filter((timestampMs) => timestampMs > 0 && timestampMs <= durationMs)
+    .map((timestampMs) => {
+      const markerX = x(timestampMs).toFixed(1);
+      return `<line class="timeline-gold-death" x1="${markerX}" y1="${
+        plot.top
+      }" x2="${markerX}" y2="${plot.bottom}"><title>${gameClock(
+        timestampMs / 1000,
+      )} 阵亡</title></line>`;
+    })
+    .join('');
+
+  const grid = [plot.top, (plot.top + plot.bottom) / 2, plot.bottom]
+    .map(
+      (lineY) =>
+        `<line class="timeline-curve-grid" x1="${plot.left}" y1="${lineY}" x2="${plot.right}" y2="${lineY}"></line>`,
+    )
+    .join('');
+  const middleX = ((plot.left + plot.right) / 2).toFixed(1);
+  const goldPerMin = (Number(last.gold) || 0) / Math.max(1, durationMs / 60_000);
+  return `<div class="timeline-curve timeline-player-curve">
+    <div class="timeline-curve-head">
+      <span class="timeline-curve-title">个人经济曲线 <em>（${escapeHtml(
+        player.championName ?? '玩家',
+      )} · 总经济 ${timelineGoldText(last.gold)} · 分均 ${timelineGoldText(
+        goldPerMin,
+      )}）</em></span>
+    </div>
+    <svg viewBox="0 0 ${width} 140" role="img" aria-label="个人经济曲线">
+      ${grid}
+      <path class="timeline-gold-area" d="${area}"></path>
+      <path class="timeline-gold-line" d="${path}"></path>
+      ${deaths}
+      <circle class="timeline-gold-dot" cx="${x(last.timestampMs).toFixed(1)}" cy="${y(
+        last.gold,
+      ).toFixed(1)}" r="3.2"></circle>
+      <text class="timeline-curve-label" x="${plot.left}" y="132">0:00</text>
+      <text class="timeline-curve-label" x="${middleX}" y="132" text-anchor="middle">${gameClock(
+        durationMs / 2000,
+      )}</text>
+      <text class="timeline-curve-label" x="${plot.right}" y="132" text-anchor="end">${gameClock(
+        durationMs / 1000,
+      )}</text>
+      <text class="timeline-curve-label" x="4" y="${plot.top + 4}">${timelineGoldText(
+        bound,
+      )}</text>
+      <text class="timeline-curve-label" x="4" y="${plot.bottom}">0</text>
+    </svg>
+    <div class="timeline-curve-legend">
+      <span><i class="gold"></i>总经济</span>
+      ${deaths ? '<span><i class="death"></i>阵亡</span>' : ''}
+    </div>
+  </div>`;
+}
+
 /** 双方经济差曲线；只在两人队伍模式下绘制，避免竞技场多队伍时误导 */
 function timelineCurveHtml(timeline, player) {
   const series = Array.isArray(timeline?.series) ? timeline.series : [];
@@ -5796,9 +5906,10 @@ function renderTimeline(timeline, detail, cached) {
     ? Math.round((Number(player.damageTaken) || 0) / lives.length)
     : 0;
   const versus = timelineVersusHtml(player, timeline);
+  const playerCurve = timelinePlayerCurveHtml(timeline, player);
   const curve = timelineCurveHtml(timeline, player);
   els.timelineList.innerHTML = lives.length
-    ? `${curve}${versus}<div class="timeline-lives">${lives
+    ? `${playerCurve}${curve}${versus}<div class="timeline-lives">${lives
         .map((life) =>
           timelineLifeHtml(
             life,
@@ -5817,7 +5928,7 @@ function renderTimeline(timeline, detail, cached) {
       )} / ${timelineGoldText(
         perLifeTaken,
       )}。官方接口不提供每条命的伤害拆分，复活时间按等级估算，分钟级快照会有少量误差。</div>`
-    : `${curve}<div class="timeline-status">这局没有解析出存活时间段</div>`;
+    : `${playerCurve}${curve}<div class="timeline-status">这局没有解析出存活时间段</div>`;
   els.timelineList.scrollTop = 0;
 }
 
