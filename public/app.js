@@ -53,6 +53,7 @@ const els = {
   championRadar: document.getElementById('champion-radar'),
   matchesRangeTabs: document.getElementById('matches-range-tabs'),
   matchesRangeAll: document.getElementById('matches-range-all'),
+  playerRelationFilter: document.getElementById('player-relation-filter'),
   matchFlags: document.getElementById('match-flags'),
   aiModal: document.getElementById('ai-modal'),
   aiModalTitle: document.getElementById('ai-modal-title'),
@@ -4307,6 +4308,7 @@ function renderMatchesView(games, title, showScore, baseline = null) {
   setMatchesCardWidth('list');
   els.matchTabs.classList.add('hidden');
   els.myMatchesTabs?.classList.add('hidden');
+  els.playerRelationFilter?.classList.add('hidden');
   els.matchesTitle.textContent = title;
   renderChampionMatchRadar();
   updateMatchesRangeTabs(games.length > 0);
@@ -4437,6 +4439,7 @@ function queueGroupFromContext(context) {
 async function refreshPlayerMatches(player, context) {
   if (!player.summonerId) throw new Error('缺少玩家 ID，无法更新');
   const token = state.matchRequestToken;
+  const relation = state.playerMatches?.relation ?? '';
   const params = new URLSearchParams({ summonerId: String(player.summonerId) });
   if (context?.queueId) params.set('queueId', String(context.queueId));
   if (context?.mode) params.set('mode', context.mode);
@@ -4474,7 +4477,8 @@ async function refreshPlayerMatches(player, context) {
     player,
     context,
     group: queueGroupFromContext(context),
-    games: [...(player.games ?? [])],
+    relation,
+    games: relation ? [] : [...(player.games ?? [])],
     title: playerMatchesTitle(player, modeRecord),
     offset: 0,
     total: 0,
@@ -4515,8 +4519,48 @@ function playerArchiveQuery(page, limit, offset) {
     params.set('offset', String(offset));
   }
   if (page.puuid) params.set('puuid', page.puuid);
-  if (page.group) params.set('group', page.group);
+  if (page.group && !page.relation) params.set('group', page.group);
+  if (page.relation) params.set('relation', page.relation);
   return `/api/archive/matches?${params.toString()}`;
+}
+
+/** 玩家列表顶部的「全部 / 同队过 / 交手过」筛选，用来直接找出和你有关系的对局 */
+function renderPlayerRelationFilter() {
+  const el = els.playerRelationFilter;
+  if (!el) return;
+  const page = state.playerMatches;
+  const withGames = Number(page?.player?.withMeGames) || 0;
+  const againstGames = Number(page?.player?.againstMeGames) || 0;
+  if (!page || (!withGames && !againstGames)) {
+    el.innerHTML = '';
+    el.classList.add('hidden');
+    return;
+  }
+  const chip = (value, label, count) =>
+    `<button class="tab${page.relation === value ? ' active' : ''}" type="button" data-player-relation="${value}">${label}${
+      count ? ` ${count}` : ''
+    }</button>`;
+  el.innerHTML = [
+    chip('', '全部'),
+    withGames ? chip('with', '同队过', withGames) : '',
+    againstGames ? chip('against', '交手过', againstGames) : '',
+  ].join('');
+  el.classList.remove('hidden');
+}
+
+/** 切换「同队过 / 交手过」筛选：清空当前分页，重新从存档拉这些对局 */
+function setPlayerRelationFilter(relation) {
+  const page = state.playerMatches;
+  if (!page || page.relation === relation) return;
+  page.relation = relation;
+  page.games = [];
+  page.offset = 0;
+  page.total = 0;
+  page.cursor = null;
+  page.archiveReady = false;
+  page.archiveLoading = false;
+  renderPlayerMatches();
+  void loadPlayerMatchesPage().then(() => fillMatchRange());
 }
 
 function renderPlayerMatches() {
@@ -4524,7 +4568,14 @@ function renderPlayerMatches() {
   if (!page) return;
   const scrollTop = els.matchesList.scrollTop;
   const games = applyMatchRange(page.games);
-  renderMatchesView(games, page.title, true);
+  const relationLabel =
+    page.relation === 'with'
+      ? ' · 同队过'
+      : page.relation === 'against'
+        ? ' · 交手过'
+        : '';
+  renderMatchesView(games, `${page.title}${relationLabel}`, true);
+  renderPlayerRelationFilter();
   els.matchesList.scrollTop = scrollTop;
   state.currentView = renderPlayerMatches;
   setMatchesRefresh(
@@ -4582,6 +4633,12 @@ async function loadPlayerMatchesPage() {
     }
     if (state.playerMatches !== page) return;
     const archived = Array.isArray(payload.games) ? payload.games : [];
+    // 首屏用存档里的准确关系场次刷新筛选数字，卡片上的缓存可能已经过期
+    const counts = payload.relationCounts;
+    if (counts && page.player) {
+      page.player.withMeGames = Number(counts.withMeGames) || 0;
+      page.player.againstMeGames = Number(counts.againstMeGames) || 0;
+    }
     page.total = Number(payload.total) || page.total || archived.length;
     page.cursor = payload.nextCursor ?? null;
     page.offset = archived.length
@@ -4630,6 +4687,7 @@ function openMatches(player, context) {
     player,
     context,
     group: queueGroupFromContext(context),
+    relation: '',
     games: [...(player.games ?? [])],
     title: playerMatchesTitle(player),
     offset: 0,
@@ -7975,6 +8033,11 @@ els.matchesRangeTabs.addEventListener('click', (event) => {
     void fillMatchRange();
   }
   reloadChampionRadar();
+});
+els.playerRelationFilter?.addEventListener('click', (event) => {
+  const button = event.target.closest('[data-player-relation]');
+  if (!button) return;
+  setPlayerRelationFilter(button.dataset.playerRelation ?? '');
 });
 els.championRadar.addEventListener('click', (event) => {
   const chip = event.target.closest('[data-champion-radar-score]');

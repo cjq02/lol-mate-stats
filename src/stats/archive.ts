@@ -81,8 +81,10 @@ export interface ArchivedMatch {
 export interface PlayerMatchFilter {
   championId?: number;
   mode?: GameModeKey;
-  /** 统计组：aram / arena / solo / flex / normal / sr */
+  /** 统计组：aram / arena / solo / flex / normal / rank / sr 等 */
   group?: string;
+  /** 只看和查询者同队 / 交手的对局 */
+  relation?: 'with' | 'against';
   /** 游标分页：只取这批对局之前的数据，优先于 offset */
   before?: ArchiveCursor;
 }
@@ -715,10 +717,11 @@ export async function getPlayerRelations(
 export async function countPlayerMatches(
   puuid: string,
   filter: PlayerMatchFilter = {},
+  viewerPuuid?: string,
 ): Promise<number> {
   const db = await getDb();
   if (!db || !puuid) return 0;
-  const { conditions, params } = playerMatchFilterSql(puuid, filter);
+  const { conditions, params } = playerMatchFilterSql(puuid, filter, viewerPuuid);
   try {
     const [rows] = await db.query<RowDataPacket[]>(
       `SELECT COUNT(*) AS n
@@ -894,9 +897,26 @@ function championMatchWindow(
 }
 
 /** 组装按玩家 / 英雄 / 模式过滤历史对局的 SQL 条件和参数 */
-function playerMatchFilterSql(puuid: string, filter: PlayerMatchFilter = {}) {
+function playerMatchFilterSql(
+  puuid: string,
+  filter: PlayerMatchFilter = {},
+  viewerPuuid?: string,
+) {
   const conditions = ['p.puuid = ?'];
   const params: Array<string | number> = [puuid];
+  if (filter.relation === 'with' || filter.relation === 'against') {
+    const operator = filter.relation === 'with' ? '=' : '<>';
+    conditions.push(
+      `EXISTS (
+        SELECT 1 FROM match_participants me
+        WHERE me.game_id = p.game_id AND me.puuid = ? AND me.team_id ${operator} p.team_id
+      )`,
+    );
+    params.push(viewerPuuid ?? '');
+    // 和卡片上的「同队过 N / 交手过 N」保持同一口径：排除重开和训练
+    conditions.push('m.duration_seconds > 300');
+    conditions.push("COALESCE(m.game_mode, '') <> 'PRACTICETOOL'");
+  }
   if (filter.championId) {
     // 特殊模式会存 60000 + 英雄 ID，用 IN 代替 CASE 表达式，才能命中
     // (puuid, champion_id) 复合索引
@@ -2151,7 +2171,7 @@ export async function getPlayerMatches(
   if (!db || !puuid) return { games: [] };
   // 查看自己的战绩时不标注「同队」，只有看别人时才有意义
   const viewer = viewerPuuid && viewerPuuid !== puuid ? viewerPuuid : '';
-  const { conditions, params } = playerMatchFilterSql(puuid, filter);
+  const { conditions, params } = playerMatchFilterSql(puuid, filter, viewer);
   let effectiveOffset = offset;
   if (filter.before) {
     // 用上一页最后一局做游标：同秒开局时再用 gameId 兜底排序

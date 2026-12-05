@@ -637,6 +637,9 @@ async function handleRequest(
       ['aram', 'arena', 'solo', 'flex', 'normal', 'ranked', 'bot', 'swift', 'practice', 'sr'].includes(rawGroup)
         ? rawGroup
         : undefined;
+    const rawRelation = url.searchParams.get('relation')?.trim();
+    const relation =
+      rawRelation === 'with' || rawRelation === 'against' ? rawRelation : undefined;
     // 游标分页：用上一页最后一局的时间 + gameId 继续往前翻，避免大 offset
     const rawBefore = Number(url.searchParams.get('before') ?? 0);
     const rawBeforeId = Number(url.searchParams.get('beforeId') ?? 0);
@@ -649,6 +652,7 @@ async function handleRequest(
         championId,
         mode,
         group,
+        relation,
         before,
       });
       sendJson(res, 200, { ok: true, ...data });

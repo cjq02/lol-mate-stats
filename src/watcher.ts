@@ -58,6 +58,7 @@ import {
   getPlayerMatchRanksBatch,
   getPlayerMatchTags,
   getPlayerMatches,
+  getPlayerRelations,
   getPlayerScores,
   getPlayerTimeStats,
   getPlayerTypeRadar,
@@ -1238,14 +1239,26 @@ export class LiveSource implements DataSource {
     total: number;
     games: ArchivedMatch[];
     nextCursor?: ArchiveCursor;
+    relationCounts?: { withMeGames: number; againstMeGames: number };
   }> {
     const id = await this.resolveArchivePuuid(puuid);
     if (!id) return { puuid: '', total: 0, games: [] };
-    const total = await countPlayerMatches(id, filter);
-    // 查看他人战绩时带上自己的 puuid，标出哪些对局和本人同队
+    // 查看他人战绩时带上自己的 puuid，标出哪些对局和本人同队 / 交手
     const viewer = await this.resolveArchivePuuid();
+    const total = await countPlayerMatches(id, filter, viewer);
     const page = await getPlayerMatches(id, limit, offset, filter, viewer);
-    return { puuid: id, total, games: page.games, nextCursor: page.nextCursor };
+    // 首屏顺便给出准确的关系场次，避免用卡片上的旧缓存
+    const relationCounts =
+      viewer && id !== viewer && !filter.relation && offset === 0 && !filter.before
+        ? (await getPlayerRelations(viewer, [id])).get(id)
+        : undefined;
+    return {
+      puuid: id,
+      total,
+      games: page.games,
+      nextCursor: page.nextCursor,
+      ...(relationCounts ? { relationCounts } : {}),
+    };
   }
 
   /** 长期存档：某个玩家（默认自己）各英雄的平均单场评分排名 */

@@ -56,6 +56,8 @@ export interface DataSource {
     total: number;
     games: ArchivedMatch[];
     nextCursor?: ArchiveCursor;
+    /** 首屏附带和当前登录账号同队 / 交手的场次，用于列表顶部筛选 */
+    relationCounts?: { withMeGames: number; againstMeGames: number };
   }>;
   /** 长期存档：某个玩家（默认自己）各英雄的平均单场评分排名 */
   getArchivedChampionScores?(
