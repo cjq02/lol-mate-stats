@@ -2890,6 +2890,23 @@ button.type-radar-champion-row:focus-visible {
   color: #ff5c7a;
 }
 
+/* 打开别人的战绩列表时，标出和自己同队的对局 */
+.mate-badge {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1px 6px;
+  border: 1px solid rgba(52, 211, 153, 0.38);
+  border-radius: 6px;
+  color: #a7f3d0;
+  background: rgba(52, 211, 153, 0.12);
+  font-size: 9.5px;
+  font-weight: 700;
+  line-height: 1.35;
+  white-space: nowrap;
+}
+
 .detail-bad-badge.bad {
   color: #ff8b4d;
 }

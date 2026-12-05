@@ -3599,6 +3599,9 @@ function matchRow(game, showScore) {
   const selfAfkBadge = selfAfk
     ? '<span class="self-afk-badge">自己逃跑</span>'
     : '';
+  const withMeBadge = game.withMe
+    ? '<span class="mate-badge" title="这局和你同队">同队</span>'
+    : '';
   const bestBadge = bestTag
     ? `<span class="best-badge ${bestTag === 'MVP' ? 'mvp' : 'svp'}">${bestTag}</span>`
     : '';
@@ -3615,7 +3618,7 @@ function matchRow(game, showScore) {
       game.championId,
       game.championName,
       'sm',
-    )}<b>${escapeHtml(game.championName ?? '未知英雄')}</b>${selfAfkBadge}${bestBadge}${selfBadBadge}<small>${escapeHtml(
+    )}<b>${escapeHtml(game.championName ?? '未知英雄')}</b>${withMeBadge}${selfAfkBadge}${bestBadge}${selfBadBadge}<small>${escapeHtml(
       game.queueName ?? '',
     )} · ${durationMin} 分钟 · ${formatGameTime(game.gameCreation)}${
       displayTags?.length ? ` · ${matchFlagsHtml(displayTags)}` : ''
