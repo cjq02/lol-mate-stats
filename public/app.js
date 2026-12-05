@@ -5598,26 +5598,41 @@ function timelineBuildingLabel(building) {
   return '建筑';
 }
 
-/** 选中玩家每分钟的总经济；旧时间线没有 players 字段时返回空 */
+/** 选中玩家每分钟的总经济，以及同队平均经济；旧时间线没有 players 字段时返回空 */
 function timelinePlayerGoldPoints(timeline, player) {
   const id = Number(player?.participantId);
   if (!id) return [];
+  const teamByParticipant = new Map(
+    (Array.isArray(timeline?.players) ? timeline.players : []).map((item) => [
+      Number(item.participantId),
+      Number(item.teamId),
+    ]),
+  );
+  const myTeam = teamByParticipant.get(id);
   const series = Array.isArray(timeline?.series) ? timeline.series : [];
   const points = [];
   for (const point of series) {
-    const entry = (Array.isArray(point?.players) ? point.players : []).find(
-      (item) => Number(item.participantId) === id,
+    const entries = Array.isArray(point?.players) ? point.players : [];
+    const mine = entries.find((item) => Number(item.participantId) === id);
+    if (!mine) continue;
+    const teammates = entries.filter(
+      (item) => teamByParticipant.get(Number(item.participantId)) === myTeam,
     );
-    if (!entry) continue;
+    const teamTotal = teammates.reduce(
+      (sum, item) => sum + (Number(item.gold) || 0),
+      0,
+    );
     points.push({
       timestampMs: Number(point.timestampMs) || 0,
-      gold: Math.max(0, Number(entry.gold) || 0),
+      gold: Math.max(0, Number(mine.gold) || 0),
+      teamAvg: teammates.length ? teamTotal / teammates.length : 0,
+      share: teamTotal > 0 ? (Number(mine.gold) || 0) / teamTotal : 0,
     });
   }
   return points.sort((a, b) => a.timestampMs - b.timestampMs);
 }
 
-/** 单个玩家的总经济曲线；和双方经济差曲线分开，切到谁就画谁 */
+/** 个人经济 vs 队伍平均；切到谁就画谁，用来看自己吃资源多还是少 */
 function timelinePlayerCurveHtml(timeline, player) {
   const points = timelinePlayerGoldPoints(timeline, player);
   if (points.length < 2) return '';
@@ -5627,7 +5642,10 @@ function timelinePlayerCurveHtml(timeline, player) {
     last.timestampMs,
     1,
   );
-  const maxGold = Math.max(1000, ...points.map((point) => point.gold));
+  const maxGold = Math.max(
+    1000,
+    ...points.map((point) => Math.max(point.gold, point.teamAvg)),
+  );
   const step = maxGold > 16000 ? 4000 : maxGold > 6000 ? 2000 : 1000;
   const bound = Math.max(step, Math.ceil(maxGold / step) * step);
   const width = 760;
@@ -5639,14 +5657,17 @@ function timelinePlayerCurveHtml(timeline, player) {
   const y = (gold) =>
     plot.bottom -
     (Math.max(0, Math.min(bound, gold)) / bound) * (plot.bottom - plot.top);
-  const path = points
-    .map(
-      (point, index) =>
-        `${index ? 'L' : 'M'}${x(point.timestampMs).toFixed(1)},${y(
-          point.gold,
-        ).toFixed(1)}`,
-    )
-    .join(' ');
+  const linePath = (key) =>
+    points
+      .map(
+        (point, index) =>
+          `${index ? 'L' : 'M'}${x(point.timestampMs).toFixed(1)},${y(
+            point[key],
+          ).toFixed(1)}`,
+      )
+      .join(' ');
+  const path = linePath('gold');
+  const teamPath = linePath('teamAvg');
   const first = points[0];
   const area = `M${x(first.timestampMs).toFixed(1)},${plot.bottom} L${points
     .map((point) => `${x(point.timestampMs).toFixed(1)},${y(point.gold).toFixed(1)}`)
@@ -5672,20 +5693,31 @@ function timelinePlayerCurveHtml(timeline, player) {
     )
     .join('');
   const middleX = ((plot.left + plot.right) / 2).toFixed(1);
-  const goldPerMin = (Number(last.gold) || 0) / Math.max(1, durationMs / 60_000);
+  const diff = last.gold - last.teamAvg;
+  const diffClass = diff >= 0 ? 'positive' : 'negative';
+  const diffLabel = `${diff >= 0 ? '高于' : '低于'}队伍平均 ${timelineGoldText(
+    Math.abs(diff),
+  )}`;
   return `<div class="timeline-curve timeline-player-curve">
     <div class="timeline-curve-head">
       <span class="timeline-curve-title">个人经济曲线 <em>（${escapeHtml(
         player.championName ?? '玩家',
-      )} · 总经济 ${timelineGoldText(last.gold)} · 分均 ${timelineGoldText(
-        goldPerMin,
-      )}）</em></span>
+      )} · 占全队 ${pct(last.share, 1)}）</em></span>
+      <span class="timeline-curve-total">我 <b>${timelineGoldText(
+        last.gold,
+      )}</b> · 队伍平均 <b>${timelineGoldText(
+        last.teamAvg,
+      )}</b> · <b class="${diffClass}">${diffLabel}</b></span>
     </div>
-    <svg viewBox="0 0 ${width} 140" role="img" aria-label="个人经济曲线">
+    <svg viewBox="0 0 ${width} 140" role="img" aria-label="个人经济与队伍平均对比">
       ${grid}
       <path class="timeline-gold-area" d="${area}"></path>
+      <path class="timeline-team-line" d="${teamPath}"></path>
       <path class="timeline-gold-line" d="${path}"></path>
       ${deaths}
+      <circle class="timeline-team-dot" cx="${x(last.timestampMs).toFixed(1)}" cy="${y(
+        last.teamAvg,
+      ).toFixed(1)}" r="2.6"></circle>
       <circle class="timeline-gold-dot" cx="${x(last.timestampMs).toFixed(1)}" cy="${y(
         last.gold,
       ).toFixed(1)}" r="3.2"></circle>
@@ -5702,7 +5734,8 @@ function timelinePlayerCurveHtml(timeline, player) {
       <text class="timeline-curve-label" x="4" y="${plot.bottom}">0</text>
     </svg>
     <div class="timeline-curve-legend">
-      <span><i class="gold"></i>总经济</span>
+      <span><i class="gold"></i>我</span>
+      <span><i class="team"></i>队伍平均</span>
       ${deaths ? '<span><i class="death"></i>阵亡</span>' : ''}
     </div>
   </div>`;
