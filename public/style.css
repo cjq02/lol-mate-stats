@@ -3458,10 +3458,6 @@ button.type-radar-champion-row:focus-visible {
   color: #ffe0a3;
 }
 
-.info-tip-patch.is-none {
-  opacity: 0.55;
-}
-
 .info-tip-patch-summary {
   margin-bottom: 1px;
   color: #8fa2c8;
