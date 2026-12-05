@@ -1332,6 +1332,7 @@ export class ReportCollector {
     summoner: SummonerInfo,
     championMap: Map<number, ChampionSummary>,
   ): AnalyzedGame[] {
+    const selfPuuid = this.selfPuuid;
     return games
       .map((game) => {
         const scoreMap = computeMatchScores(game, championMap);
@@ -1345,9 +1346,24 @@ export class ReportCollector {
           championMap,
           scoreMap,
         );
-        return result
-          ? withMatchFlags(game, result, championMap, summoner.puuid ?? '', scoreMap)
-          : null;
+        if (!result) return null;
+        // 查看别人的战绩时，标出这局自己也在同队
+        if (selfPuuid && selfPuuid !== summoner.puuid && result.teamId) {
+          const selfIdentity = game.participantIdentities?.find(
+            (identity) => identity.player?.puuid === selfPuuid,
+          );
+          const selfTeamId = selfIdentity
+            ? toNumber(
+                game.participants?.find(
+                  (participant) =>
+                    toNumber(participant.participantId) ===
+                    toNumber(selfIdentity.participantId),
+                )?.teamId,
+              )
+            : 0;
+          if (selfTeamId && selfTeamId === result.teamId) result.withMe = true;
+        }
+        return withMatchFlags(game, result, championMap, summoner.puuid ?? '', scoreMap);
       })
       .filter((game): game is AnalyzedGame => game !== null)
       .sort((a, b) => b.gameCreation - a.gameCreation);
@@ -1534,7 +1550,7 @@ export class ReportCollector {
     if (!puuid) return [];
     const hasContext = Boolean(context && (context.queueId !== undefined || context.mode));
     const group = hasContext ? currentQueueGroup(context?.queueId, context?.mode) : undefined;
-    return getPlayerRecentAnalyzedGames(puuid, limit, { group });
+    return getPlayerRecentAnalyzedGames(puuid, limit, { group }, this.selfPuuid);
   }
 
   private async loadRecentGames(

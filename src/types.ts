@@ -250,6 +250,8 @@ export interface AnalyzedGame {
   queueName: string;
   /** 该玩家在这局所在的队伍；用于根据“同队同局”推断开黑分组 */
   teamId?: number;
+  /** 这局是否和当前登录账号同队；查看他人战绩列表时用于标注「同队」 */
+  withMe?: boolean;
   gameCreation: number;
   durationMin: number;
   championId: number;

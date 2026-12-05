@@ -70,6 +70,8 @@ export interface ArchivedMatch {
   rank?: number;
   /** 参与排名的玩家数 */
   rankTotal?: number;
+  /** 这局是否和查询者同队；查看他人战绩列表时用于标注「同队」 */
+  withMe?: boolean;
   tags: string[];
 }
 
@@ -2094,9 +2096,12 @@ export async function getPlayerMatches(
   limit: number,
   offset: number,
   filter: PlayerMatchFilter = {},
+  viewerPuuid?: string,
 ): Promise<{ games: ArchivedMatch[]; nextCursor?: ArchiveCursor }> {
   const db = await getDb();
   if (!db || !puuid) return { games: [] };
+  // 查看自己的战绩时不标注「同队」，只有看别人时才有意义
+  const viewer = viewerPuuid && viewerPuuid !== puuid ? viewerPuuid : '';
   const { conditions, params } = playerMatchFilterSql(puuid, filter);
   let effectiveOffset = offset;
   if (filter.before) {
@@ -2112,13 +2117,17 @@ export async function getPlayerMatches(
       `SELECT m.game_id, m.queue_id, m.game_mode, m.game_creation, m.duration_seconds,
               p.team_id, p.champion_id, p.champion_name, p.position, p.win,
               p.kills, p.deaths, p.assists, p.cs, p.gold, p.damage,
-              p.damage_taken, p.heal, p.vision, p.score, p.tags
+              p.damage_taken, p.heal, p.vision, p.score, p.tags,
+              EXISTS (
+                SELECT 1 FROM match_participants me
+                WHERE me.game_id = m.game_id AND me.puuid = ? AND me.team_id = p.team_id
+              ) AS with_me
        FROM match_participants p
        JOIN matches m ON m.game_id = p.game_id
        WHERE ${conditions.join(' AND ')}
        ORDER BY m.game_creation DESC, m.game_id DESC
        LIMIT ? OFFSET ?`,
-      [...params, limit, effectiveOffset],
+      [viewer, ...params, limit, effectiveOffset],
     );
 
     const gameIds = [...new Set(rows.map((row) => Number(row.game_id)))];
@@ -2169,6 +2178,7 @@ export async function getPlayerMatches(
         score: row.score === null ? undefined : Number(row.score),
         rank: rank?.rank,
         rankTotal: rank?.total,
+        withMe: Boolean(viewer) && Number(row.with_me) === 1,
         tags,
       };
     });
@@ -2211,9 +2221,11 @@ export async function getPlayerRecentAnalyzedGames(
   puuid: string,
   limit: number,
   filter: PlayerMatchFilter = {},
+  viewerPuuid?: string,
 ): Promise<AnalyzedGame[]> {
   const db = await getDb();
   if (!db || !puuid) return [];
+  const viewer = viewerPuuid && viewerPuuid !== puuid ? viewerPuuid : '';
   const { conditions, params } = playerMatchFilterSql(puuid, filter);
   conditions.push('p.score IS NOT NULL');
   conditions.push('m.duration_seconds > 300');
@@ -2224,13 +2236,17 @@ export async function getPlayerRecentAnalyzedGames(
       `SELECT m.game_id, m.queue_id, m.game_creation, m.duration_seconds,
               p.team_id, p.champion_id, p.champion_name, p.position, p.win,
               p.kills, p.deaths, p.assists, p.cs, p.gold, p.damage,
-              p.damage_taken, p.heal, p.vision, p.score, p.tags
+              p.damage_taken, p.heal, p.vision, p.score, p.tags,
+              EXISTS (
+                SELECT 1 FROM match_participants me
+                WHERE me.game_id = m.game_id AND me.puuid = ? AND me.team_id = p.team_id
+              ) AS with_me
        FROM match_participants p
        JOIN matches m ON m.game_id = p.game_id
        WHERE ${conditions.join(' AND ')}
        ORDER BY m.game_creation DESC, m.game_id DESC
        LIMIT ?`,
-      [...params, safeLimit],
+      [viewer, ...params, safeLimit],
     );
     if (!rows.length) return [];
 
@@ -2308,6 +2324,7 @@ export async function getPlayerRecentAnalyzedGames(
           visionPerMin: rawDurationMin > 0 ? vision / rawDurationMin : 0,
           position: archiveLane(row.position),
           score,
+          withMe: Boolean(viewer) && Number(row.with_me) === 1,
           tags: parseTagList(row.tags as string | null),
         },
       ];

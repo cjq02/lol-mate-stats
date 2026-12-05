@@ -1229,7 +1229,9 @@ export class LiveSource implements DataSource {
     const id = await this.resolveArchivePuuid(puuid);
     if (!id) return { puuid: '', total: 0, games: [] };
     const total = await countPlayerMatches(id, filter);
-    const page = await getPlayerMatches(id, limit, offset, filter);
+    // 查看他人战绩时带上自己的 puuid，标出哪些对局和本人同队
+    const viewer = await this.resolveArchivePuuid();
+    const page = await getPlayerMatches(id, limit, offset, filter, viewer);
     return { puuid: id, total, games: page.games, nextCursor: page.nextCursor };
   }
 
