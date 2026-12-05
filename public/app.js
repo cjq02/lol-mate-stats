@@ -3823,19 +3823,25 @@ function radarSvg(series, options = {}) {
     })
     .join('');
 
-  // 图例放在六边形标签那一圈的上方，省掉底部一行
+  // 图例放在六边形标签那一圈的上方，省掉底部一行；没有“我”的数据时只显示全体
+  const legendX = selfLabel ? width - 48 : 6;
+  const legendTextX = selfLabel ? width - 43 : 11;
   const legend = `<g class="radar-legend">
-    <circle cx="6" cy="7" r="2.4" class="radar-legend-dot self"/>
-    <text x="11" y="9.7" class="radar-legend-label">${escapeHtml(selfLabel)}</text>
-    <circle cx="${width - 48}" cy="7" r="2.4" class="radar-legend-dot avg"/>
-    <text x="${width - 43}" y="9.7" class="radar-legend-label">${escapeHtml(avgLabel)}</text>
+    ${
+      selfLabel
+        ? `<circle cx="6" cy="7" r="2.4" class="radar-legend-dot self"/>
+    <text x="11" y="9.7" class="radar-legend-label">${escapeHtml(selfLabel)}</text>`
+        : ''
+    }
+    <circle cx="${legendX}" cy="7" r="2.4" class="radar-legend-dot avg"/>
+    <text x="${legendTextX}" y="9.7" class="radar-legend-label">${escapeHtml(avgLabel)}</text>
   </g>`;
 
   return `<svg viewBox="0 0 ${width} ${height}" role="img" aria-label="${escapeHtml(ariaLabel)}">
     ${rings}
     ${axes}
     <polygon points="${polygon(series.map((metric) => metric.avgRatio))}" class="radar-avg"/>
-    <polygon points="${polygon(series.map((metric) => metric.selfRatio))}" class="radar-self"/>
+    ${selfLabel ? `<polygon points="${polygon(series.map((metric) => metric.selfRatio))}" class="radar-self"/>` : ''}
     ${labels}
     ${legend}
   </svg>`;
@@ -6042,28 +6048,34 @@ function championRadarSummaryHtml(radar) {
   const all = radar.all ?? {};
   const selfGames = Number(radar.selfGames) || 0;
   const allGames = Number(radar.allGames) || 0;
-  const winDelta = ((Number(self.winRate) || 0) - (Number(all.winRate) || 0)) * 100;
-  const scoreDelta = (Number(self.avgScore) || 0) - (Number(all.avgScore) || 0);
+  // 自己没玩过这个英雄时不显示差值，避免出现 -50% 这类没有意义的对比
+  const hasSelf = selfGames > 0;
+  const winDelta = hasSelf
+    ? ((Number(self.winRate) || 0) - (Number(all.winRate) || 0)) * 100
+    : 0;
+  const scoreDelta = hasSelf ? (Number(self.avgScore) || 0) - (Number(all.avgScore) || 0) : 0;
   // 排名越低越好，所以用全体 - 我，正数代表我更好
-  const rankDelta = (Number(all.avgRank) || 0) - (Number(self.avgRank) || 0);
+  const rankDelta = hasSelf ? (Number(all.avgRank) || 0) - (Number(self.avgRank) || 0) : 0;
+  const delta = (value, digits, suffix = '') =>
+    hasSelf ? championRadarDelta(value, digits, suffix) : { text: '', className: '' };
   const rows = [
     {
       label: '胜率',
       selfText: selfGames ? winRatePct(self.winRate) : '-',
       allText: allGames ? winRatePct(all.winRate) : '-',
-      delta: championRadarDelta(winDelta, 1, '%'),
+      delta: delta(winDelta, 1, '%'),
     },
     {
       label: '平均分',
       selfText: selfGames ? num(self.avgScore, 1) : '-',
       allText: allGames ? num(all.avgScore, 1) : '-',
-      delta: championRadarDelta(scoreDelta, 1),
+      delta: delta(scoreDelta, 1),
     },
     {
       label: '平均排名',
       selfText: selfGames ? num(self.avgRank, 1) : '-',
       allText: allGames ? num(all.avgRank, 1) : '-',
-      delta: championRadarDelta(rankDelta, 1),
+      delta: delta(rankDelta, 1),
     },
   ];
   return `<div class="champion-radar-summary">${rows
@@ -6197,35 +6209,39 @@ function renderChampionMatchRadar() {
         ${filtersHtml}
         <div class="type-radar-empty">暂无对比数据</div>
       </div>`;
-    } else if (!radar.selfGames) {
+    } else if (!radar.allGames) {
       html = `<div class="champion-radar-card">
         <div class="champion-radar-head"><span class="champion-radar-title">${escapeHtml(
           name,
         )}<small>英雄对比</small></span></div>
         ${filtersHtml}
-        <div class="type-radar-empty">当前筛选下还没有你的对局，换个分数或场次试试</div>
+        <div class="type-radar-empty">暂无对比数据</div>
       </div>`;
     } else {
-      const series = timeStatsRadarSeries(radar);
+      // 自己没玩过这个英雄时仍然展示全体玩家的六角星，只是不画“我”那条线
+      const hasSelf = Number(radar.selfGames) > 0;
+      const series = timeStatsRadarSeries(radar, { hasSelf });
       html = `<div class="champion-radar-card">
         <div class="champion-radar-head">
-          <span class="champion-radar-title">${escapeHtml(
-            name,
-          )}<small>我 ${radar.selfGames} 场 / 全体 ${radar.allGames} 场</small></span>
+          <span class="champion-radar-title">${escapeHtml(name)}<small>${
+            hasSelf ? `我 ${radar.selfGames} 场 / 全体 ${radar.allGames} 场` : `全体 ${radar.allGames} 场`
+          }</small></span>
         </div>
         ${filtersHtml}
         <div class="champion-radar-legend">
-          <span><i class="self"></i>我</span>
+          ${hasSelf ? '<span><i class="self"></i>我</span>' : ''}
           <span><i class="all"></i>全体</span>
         </div>
         ${championRadarSummaryHtml(radar)}
         <div class="champion-radar-chart">${radarSvg(series, {
-          selfLabel: '我',
+          selfLabel: hasSelf ? '我' : '',
           avgLabel: '全体',
           ariaLabel: `${name}对比`,
         })}</div>
         ${championRadarItemsHtml(radar)}
-        <div class="champion-radar-note">实线：我 · 虚线：全体；经济 / 承伤 / 伤害 / 治疗为分均</div>
+        <div class="champion-radar-note">${
+          hasSelf ? '实线：我 · 虚线：全体' : '虚线：全体玩家平均'
+        }；经济 / 承伤 / 伤害 / 治疗为分均</div>
       </div>`;
     }
   }
@@ -7183,19 +7199,23 @@ function timeStatsRadarEntry(key) {
   return state.timeStatsRadar.find((entry) => entry?.key === key) ?? null;
 }
 
-function timeStatsRadarSeries(entry) {
+function timeStatsRadarSeries(entry, options = {}) {
+  // 没玩过这个英雄时只画全体，不把“我”的 0 值折线挤在中心
+  const hasSelf = options.hasSelf !== false;
   return (Array.isArray(entry?.metrics) ? entry.metrics : []).map((metric) => {
     const self = Number(metric.self) || 0;
     const all = Number(metric.all) || 0;
     const max = Math.max(self, all, 1);
     return {
       label: metric.label,
-      valueText: `${metric.selfText}/${metric.allText}`,
-      selfText: metric.selfText,
+      valueText: hasSelf ? `${metric.selfText}/${metric.allText}` : metric.allText,
+      selfText: hasSelf ? metric.selfText : undefined,
       allText: metric.allText,
-      selfRatio: (self / max) * 100,
+      selfRatio: hasSelf ? (self / max) * 100 : 0,
       avgRatio: (all / max) * 100,
-      title: `${metric.label} · 我 ${metric.selfText} · 所有玩家 ${metric.allText}`,
+      title: hasSelf
+        ? `${metric.label} · 我 ${metric.selfText} · 所有玩家 ${metric.allText}`
+        : `${metric.label} · 所有玩家 ${metric.allText}`,
     };
   });
 }
