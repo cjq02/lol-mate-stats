@@ -21,6 +21,14 @@ export interface LcuRawResponse {
   body: Buffer;
 }
 
+/** 客户端在选人、结算阶段偶尔卡顿：超时或连接被重置后重试一次通常就能恢复 */
+function isTransientLcuError(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  const code = (error as NodeJS.ErrnoException).code;
+  if (code === 'ECONNRESET' || code === 'EPIPE' || code === 'ETIMEDOUT') return true;
+  return error.message.includes('LCU 请求超时') || error.message.includes('socket hang up');
+}
+
 /** 极简 LCU HTTP 客户端：本地自签名证书 + Basic Auth(riot:token) */
 export class LcuHttp {
   private readonly agent: https.Agent;
@@ -72,11 +80,13 @@ export class LcuHttp {
     body?: unknown,
     timeoutMs = 15_000,
   ): Promise<T> {
-    // 国服战绩服务偶发 500/503，重试一次，避免整张卡片直接报错
+    // 国服战绩服务偶发 500/503，客户端繁忙时也会超时，统一重试一次，避免整张卡片直接报错
     let lastError: unknown;
     for (let attempt = 0; attempt < 2; attempt += 1) {
       try {
-        const response = await this.raw(method, path, body, timeoutMs);
+        // 重试时多等一会儿，给客户端一点喘息时间
+        const attemptTimeout = attempt === 0 ? timeoutMs : Math.round(timeoutMs * 1.5);
+        const response = await this.raw(method, path, body, attemptTimeout);
         const text = response.body.toString('utf8');
         if (!text) return undefined as T;
         const contentType = String(response.headers['content-type'] ?? '');
@@ -91,12 +101,13 @@ export class LcuHttp {
       } catch (error) {
         lastError = error;
         const retryable =
-          error instanceof LcuError &&
-          (error.status === 429 ||
-            error.status === 500 ||
-            error.status === 502 ||
-            error.status === 503 ||
-            error.status === 504);
+          isTransientLcuError(error) ||
+          (error instanceof LcuError &&
+            (error.status === 429 ||
+              error.status === 500 ||
+              error.status === 502 ||
+              error.status === 503 ||
+              error.status === 504));
         if (!retryable || attempt >= 1) throw error;
         await new Promise((resolveSleep) =>
           setTimeout(resolveSleep, 800 + Math.floor(Math.random() * 400)),
@@ -185,7 +196,9 @@ export class LcuHttp {
       );
 
       request.on('timeout', () => {
-        request.destroy(new Error(`LCU 请求超时: ${method} ${path}`));
+        const error = new Error(`LCU 请求超时: ${method} ${path}`) as NodeJS.ErrnoException;
+        error.code = 'ETIMEDOUT';
+        request.destroy(error);
       });
       request.on('error', reject);
       if (payload) request.write(payload);

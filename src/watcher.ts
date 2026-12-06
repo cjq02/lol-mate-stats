@@ -417,6 +417,12 @@ export class LiveSource implements DataSource {
           'match',
           `读取我的战绩失败：${error instanceof Error ? error.message : String(error)}`,
         );
+        // 客户端繁忙或卡顿时退回历史存档，至少让面板有数据可看
+        const archived = await getPlayerMatches(puuid, recent, offset).catch(() => undefined);
+        if (archived?.games.length) {
+          logTag('match', `已改用历史存档读取我的战绩：${archived.games.length} 场`);
+          return { summoner, games: archived.games };
+        }
         throw error;
       }
     }
