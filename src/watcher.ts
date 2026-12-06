@@ -1709,6 +1709,52 @@ export class LiveSource implements DataSource {
   }
 
   /**
+   * 进行中对局每隔几秒会重新走一遍收集流程，缓存命中时也会先返回「加载中」的骨架。
+   * 已经显示完整数据的玩家不要退回骨架，否则整块面板每 3 秒闪一次；
+   * 这里保留旧报告，只把最新的本局实时数据换进去。
+   */
+  private keepLoadedLiveReports(partial: PlayerReport[]): PlayerReport[] {
+    const previous = new Map<string, PlayerReport>();
+    for (const player of this.snapshot.players ?? []) {
+      const key = player.puuid ?? (player.summonerId ? String(player.summonerId) : '');
+      if (key) previous.set(key, player);
+    }
+    return partial.map((player) => {
+      const key = player.puuid ?? (player.summonerId ? String(player.summonerId) : '');
+      const old = key ? previous.get(key) : undefined;
+      if (!old) return player;
+      if (player.loading && !old.loading) {
+        const kept: PlayerReport = {
+          ...old,
+          live: player.live ?? old.live,
+          premadeSize: player.premadeSize ?? old.premadeSize,
+          premadeSource: player.premadeSource ?? old.premadeSource,
+        };
+        if (!kept.position) delete kept.position;
+        return kept;
+      }
+      // 进度帧只带基础战绩，英雄强度和关系场次要等这一轮收集结束才补上；
+      // 进度帧里的同名字段可能是缓存里的旧值，先沿用当前卡片的值，等收尾帧再统一刷新。
+      const merged: PlayerReport = {
+        ...old,
+        ...player,
+        baseline: old.baseline,
+        championStats: old.championStats,
+        championOverall: old.championOverall,
+        withMeGames: old.withMeGames,
+        againstMeGames: old.againstMeGames,
+      };
+      if (player.championId !== old.championId) {
+        merged.championStats = player.championStats;
+        merged.championOverall = player.championOverall;
+      }
+      // 空字符串位置和缺字段是同一种状态，统一掉避免两帧来回重建
+      if (!merged.position) delete merged.position;
+      return merged;
+    });
+  }
+
+  /**
    * 游戏进行中：从 Live Client Data API 读取本局 10 名玩家，
    * 再结合 LCU 的历史战绩给出同样的评分卡片。
    */
@@ -1824,12 +1870,18 @@ export class LiveSource implements DataSource {
         members,
         (partial) => {
           applyPremade(partial);
+          // 缓存命中时每一轮都会先推「加载中」的骨架，直接覆盖会让卡片每 3 秒重建一次；
+          // 已经有完整数据的玩家先保留旧卡片，只更新本局实时数据。
+          const merged = this.keepLoadedLiveReports(partial);
           const loaded = partial.filter((player) => !player.loading).length;
           if (initialCollection && loaded > loggedLoaded) {
             loggedLoaded = loaded;
             logTag('match', `本局 ${loaded}/${partial.length} 名玩家完成`);
           }
-          this.patch({ players: partial, collecting: partial.some((player) => player.loading) });
+          this.patch({
+            players: merged,
+            collecting: partial.some((player) => player.loading),
+          });
         },
         context,
         gameTime,

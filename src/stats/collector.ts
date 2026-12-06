@@ -858,10 +858,19 @@ export class ReportCollector {
     const self = await this.isSelf(base.puuid);
     const target = this.options.recent;
     const cached = this.reportCache.get(cacheKey);
-    // 自己的缓存样本不足时不要直接复用，重新走客户端 + 存档补齐
+    // 自己的缓存样本不足时不能一直无条件重拉：同一局里每 3 秒重算只会得到同一批对局，
+    // 还会让卡片反复刷新。这里按最新一场判断，没有新对局就直接复用。
     const cachedSampleShort = Boolean(
       self && cached && (cached.report.games?.length ?? 0) < target,
     );
+    if (cached && cachedSampleShort && !cached.report.error) {
+      const latestGameId = await this.peekLatestGameId(base.puuid);
+      if (latestGameId === undefined || latestGameId === cached.latestGameId) {
+        cached.at = Date.now();
+        this.touchReport(cacheKey);
+        return this.withLiveData(cached.report, base);
+      }
+    }
     if (cached && !cachedSampleShort) {
       // 刚检查过就直接用；超过间隔才去客户端确认有没有新对局
       if (Date.now() - cached.at < REPORT_RECHECK_MS) {

@@ -2328,7 +2328,12 @@ function updateCardLive(node, player) {
   const visionGame = isVisionGameMode(state.snapshot?.gameMode);
   const stats = slot.querySelector('[data-live-stats]');
   if (stats) {
-    stats.innerHTML = `${liveRowsHtml(live, visionGame)}${liveMetricsHtml(live, visionGame)}`;
+    const html = `${liveRowsHtml(live, visionGame)}${liveMetricsHtml(live, visionGame)}`;
+    // 数值没变时不要重写 DOM，减少每轮刷新带来的闪烁
+    if (stats.dataset.liveHtml !== html) {
+      stats.innerHTML = html;
+      stats.dataset.liveHtml = html;
+    }
   }
   // 装备只在真正变化时才重画，避免每轮重建图标
   const itemsKey = (live.items ?? []).join(',');
