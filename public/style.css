@@ -5129,6 +5129,8 @@ button.type-radar-champion-row:focus-visible {
   background: linear-gradient(158deg, var(--card-a), var(--card-b));
   box-shadow: var(--shadow), inset 0 1px 0 rgba(255, 255, 255, 0.04);
   overflow: hidden;
+  /* 卡片作为尺寸容器，内部按卡片宽度自适应（窄卡片收起涨跌幅） */
+  container-type: inline-size;
   transition: transform 0.18s ease, border-color 0.18s ease;
 }
 
@@ -5730,7 +5732,7 @@ button.type-radar-champion-row:focus-visible {
   align-items: baseline;
   justify-content: space-between;
   gap: 4px 6px;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   padding: 5px 9px;
   border-radius: 9px;
   border: 1px solid rgba(139, 184, 255, 0.18);
@@ -5740,7 +5742,7 @@ button.type-radar-champion-row:focus-visible {
   font-variant-numeric: tabular-nums;
 }
 
-/* 四项尽量挤在同一行；太窄时整组换行，而不是把某个数字拆开 */
+/* 四项始终排在同一行，不允许换行 */
 .champ-overall > span {
   white-space: nowrap;
 }
@@ -5758,10 +5760,22 @@ button.type-radar-champion-row:focus-visible {
   line-height: 1;
 }
 
-/* 卡片整体数据同样保留涨跌幅，不套用英雄榜窄屏隐藏规则 */
+/* 卡片整体数据保留涨跌幅；窄卡片由下面的容器查询收起 */
 .champ-overall .champion-rank-delta {
   display: inline;
   font-size: 10.5px;
+}
+
+/* 卡片偏窄时收起涨跌幅（悬停卡片标题仍能看到全部历史），
+   否则四项指标放不下会被挤到第二行 */
+@container (max-width: 340px) {
+  .champ-overall {
+    gap: 3px 5px;
+  }
+
+  .champ-overall .champion-rank-delta {
+    display: none;
+  }
 }
 
 .risk-pill {
