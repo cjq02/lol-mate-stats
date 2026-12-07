@@ -2278,7 +2278,7 @@ function buildCard(player, isLocal, options = {}) {
   const thisGameDamageSplit = thisGame
     ? damageSplitRowsHtml([
         {
-          label: '造成',
+          label: '伤害',
           total: thisGame.damage,
           perMin: thisGame.damagePerMin,
           parts: [
@@ -2288,7 +2288,7 @@ function buildCard(player, isLocal, options = {}) {
           ],
         },
         {
-          label: '承受',
+          label: '承伤',
           total: thisGame.damageTaken,
           perMin: thisGame.damageTakenPerMin,
           parts: [
@@ -2376,9 +2376,9 @@ function buildCard(player, isLocal, options = {}) {
     ${thisGame ? '' : avgRankLine}
     ${thisGame ? gameRow : liveBlock}
     ${thisGame ? radarBlock : ''}
+    ${thisGame ? thisGameDamageSplit : ''}
     ${thisGame ? timelineBlock : ''}
     ${thisGame ? thisGameMetrics : ''}
-    ${thisGame ? thisGameDamageSplit : ''}
     ${thisGame ? itemRow : ''}
     ${thisGame ? '' : gameChips ? `<div class="games">${gameChips}</div>` : ''}
     ${thisGame ? '' : sparkBlock}
