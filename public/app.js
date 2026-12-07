@@ -2168,21 +2168,22 @@ function buildCard(player, isLocal, options = {}) {
   const championId = thisGame?.championId ?? player.championId;
   const championName = thisGame?.championName ?? player.championName;
   const showChampionMatches = Boolean(isLocal && championId && !player.isBot);
-  // 头像负责弹出英雄说明，「战绩」单独作为查看英雄胜率的入口
-  const pickedContent = `${champIconHtml(
+  // 头像负责弹出英雄说明，「战绩」紧跟在英雄名后面，作为查看英雄胜率的入口
+  const pickedName = `<span class="champ-name">${escapeHtml(
+    championName ?? '未选英雄',
+  )}</span>`;
+  const championMatchesLink = showChampionMatches
+    ? `<button class="champ-link-hint" type="button" data-action="champion-matches" title="查看 ${escapeHtml(
+        championName ?? '该英雄',
+      )} 的战绩" aria-label="查看 ${escapeHtml(
+        championName ?? '该英雄',
+      )} 的战绩">战绩</button>`
+    : '';
+  const picked = `<div class="picked">${champIconHtml(
     championId,
     championName ?? '?',
     'champ',
-  )}<span class="champ-name">${escapeHtml(championName ?? '未选英雄')}</span>`;
-  const picked = `<div class="picked">${pickedContent}${
-    showChampionMatches
-      ? `<button class="champ-link-hint" type="button" data-action="champion-matches" title="查看 ${escapeHtml(
-          championName ?? '该英雄',
-        )} 的战绩" aria-label="查看 ${escapeHtml(
-          championName ?? '该英雄',
-        )} 的战绩">战绩</button>`
-      : ''
-  }</div>`;
+  )}<span class="champ-name-row">${pickedName}${championMatchesLink}</span></div>`;
 
   const error = player.error
     ? `<div class="card-error">${escapeHtml(player.error)}</div>`

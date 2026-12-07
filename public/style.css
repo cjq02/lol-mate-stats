@@ -5357,6 +5357,20 @@ button.type-radar-champion-row:focus-visible {
   text-overflow: ellipsis;
 }
 
+.champ-name-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 3px;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.champ-name-row .champ-name {
+  min-width: 0;
+  max-width: none;
+}
+
 .picked .icon.champ {
   transition: box-shadow 0.15s ease, transform 0.15s ease;
 }
@@ -5368,20 +5382,22 @@ button.type-radar-champion-row:focus-visible {
 
 /* 「战绩」入口：头像只弹英雄说明，点这行文字才打开英雄胜率列表 */
 .champ-link-hint {
+  flex: none;
   padding: 1px 6px;
   border: 0;
   border-radius: 6px;
-  background: transparent;
+  background: rgba(110, 180, 255, 0.1);
   font: inherit;
   font-size: 9px;
+  font-weight: 600;
   letter-spacing: 0.06em;
-  color: var(--muted-2);
+  color: #8bb8ff;
   cursor: pointer;
 }
 
 .champ-link-hint:hover {
-  color: #8bb8ff;
-  background: rgba(110, 180, 255, 0.12);
+  color: #d6e6ff;
+  background: rgba(110, 180, 255, 0.2);
 }
 
 .champ-link-hint:focus-visible {
