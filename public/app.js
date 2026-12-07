@@ -1113,12 +1113,6 @@ function damageSplitRowsHtml(rows) {
       const totalValue = Number(row.total) > 0 ? Number(row.total) : sum;
       const maxValue = Number(row.max) > 0 ? Number(row.max) : totalValue;
       const width = maxValue > 0 ? Math.max(0, Math.min(100, (totalValue / maxValue) * 100)) : 0;
-      const perMin =
-        Number(row.perMin) > 0
-          ? `<span class="damage-split-sub">分均 ${Math.round(
-              Number(row.perMin),
-            ).toLocaleString('zh-CN')}</span>`
-          : '';
       const segments = visible
         .map(
           (part) =>
@@ -1129,7 +1123,6 @@ function damageSplitRowsHtml(rows) {
         <div class="damage-split-head">
           <span class="damage-split-label">${row.label}</span>
           <b class="damage-split-total">${kilo(totalValue)}</b>
-          ${perMin}
           <span class="damage-split-legend">${legend}</span>
         </div>
         <span class="damage-split-bar" title="${escapeHtml(
@@ -1141,10 +1134,7 @@ function damageSplitRowsHtml(rows) {
     })
     .filter(Boolean);
   if (!blocks.length) return '';
-  return `<div class="damage-split">
-    <div class="damage-split-title">伤害构成</div>
-    ${blocks.join('')}
-  </div>`;
+  return `<div class="damage-split">${blocks.join('')}</div>`;
 }
 
 function positionLabel(player, mode) {
@@ -2285,7 +2275,6 @@ function buildCard(player, isLocal, options = {}) {
           label: '伤害',
           total: thisGame.damage,
           max: options.damageMax?.damage,
-          perMin: thisGame.damagePerMin,
           parts: [
             { label: '物理', className: 'physical', value: thisGame.physicalDamage },
             { label: '魔法', className: 'magic', value: thisGame.magicDamage },
@@ -2296,7 +2285,6 @@ function buildCard(player, isLocal, options = {}) {
           label: '承伤',
           total: thisGame.damageTaken,
           max: options.damageMax?.damageTaken,
-          perMin: thisGame.damageTakenPerMin,
           parts: [
             { label: '物理', className: 'physical', value: thisGame.physicalDamageTaken },
             { label: '魔法', className: 'magic', value: thisGame.magicDamageTaken },
