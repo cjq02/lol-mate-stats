@@ -1111,6 +1111,8 @@ function damageSplitRowsHtml(rows) {
         )
         .join(' · ');
       const totalValue = Number(row.total) > 0 ? Number(row.total) : sum;
+      const maxValue = Number(row.max) > 0 ? Number(row.max) : totalValue;
+      const width = maxValue > 0 ? Math.max(0, Math.min(100, (totalValue / maxValue) * 100)) : 0;
       const perMin =
         Number(row.perMin) > 0
           ? `<span class="damage-split-sub">分均 ${Math.round(
@@ -1132,7 +1134,9 @@ function damageSplitRowsHtml(rows) {
         </div>
         <span class="damage-split-bar" title="${escapeHtml(
           `${row.label}：${detail}`,
-        )}">${segments}</span>
+        )}"><span class="damage-split-fill" style="width:${width.toFixed(
+          1,
+        )}%">${segments}</span></span>
       </div>`;
     })
     .filter(Boolean);
@@ -2280,6 +2284,7 @@ function buildCard(player, isLocal, options = {}) {
         {
           label: '伤害',
           total: thisGame.damage,
+          max: options.damageMax?.damage,
           perMin: thisGame.damagePerMin,
           parts: [
             { label: '物理', className: 'physical', value: thisGame.physicalDamage },
@@ -2290,6 +2295,7 @@ function buildCard(player, isLocal, options = {}) {
         {
           label: '承伤',
           total: thisGame.damageTaken,
+          max: options.damageMax?.damageTaken,
           perMin: thisGame.damageTakenPerMin,
           parts: [
             { label: '物理', className: 'physical', value: thisGame.physicalDamageTaken },
@@ -4021,6 +4027,14 @@ function renderScoreboard(detail) {
     ?.replace(/^自己/, '');
   const radarContext = buildRadarContext(scoreboard);
   const { ranks, total: rankTotal } = scoreRankMap(scoreboard);
+  // 伤害/承伤条以全场最高值为满格，方便横向比较
+  const damageMax = scoreboard.reduce(
+    (max, row) => ({
+      damage: Math.max(max.damage, Number(row.damage) || 0),
+      damageTaken: Math.max(max.damageTaken, Number(row.damageTaken) || 0),
+    }),
+    { damage: 0, damageTaken: 0 },
+  );
 
   const nodes = scoreboard.map((row) => {
     const report = (row.puuid && byPuuid.get(row.puuid)) || byName.get(row.name);
@@ -4046,6 +4060,7 @@ function renderScoreboard(detail) {
         rankTotal,
         badTag: isLocal ? selfBadTag : undefined,
         radar: radarContext ? buildRadarSeries(row, radarContext) : undefined,
+        damageMax,
       },
     );
   });

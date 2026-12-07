@@ -6076,6 +6076,13 @@ button.type-radar-champion-row:focus-visible {
   background: rgba(255, 255, 255, 0.07);
 }
 
+.damage-split-fill {
+  display: flex;
+  height: 100%;
+  overflow: hidden;
+  transition: width 0.2s ease;
+}
+
 .damage-split-seg {
   height: 100%;
 }
