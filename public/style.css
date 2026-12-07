@@ -4066,11 +4066,7 @@ button.type-radar-champion-row:focus-visible {
   fill: #ff8fa0;
 }
 
-/* 个人经济曲线：金色，阵亡用红色虚线标出 */
-.timeline-gold-area {
-  fill: rgba(255, 209, 102, 0.08);
-}
-
+/* 个人经济浮动曲线：金色，阵亡用红色虚线标出，0 轴上下按高于 / 低于队伍上色 */
 .timeline-gold-line {
   fill: none;
   stroke: #ffd166;
@@ -4083,17 +4079,12 @@ button.type-radar-champion-row:focus-visible {
   fill: #ffd166;
 }
 
-.timeline-team-line {
-  fill: none;
-  stroke: #9db3e8;
-  stroke-width: 1.6;
-  stroke-dasharray: 5 4;
-  stroke-linecap: round;
-  stroke-linejoin: round;
+.timeline-gold-dot.positive {
+  fill: #5eead4;
 }
 
-.timeline-team-dot {
-  fill: #9db3e8;
+.timeline-gold-dot.negative {
+  fill: #ff8fa0;
 }
 
 .timeline-gold-death {
@@ -4107,8 +4098,12 @@ button.type-radar-champion-row:focus-visible {
   background: #ffd166;
 }
 
-.timeline-curve-legend i.team {
-  background: #9db3e8;
+.timeline-curve-legend i.above {
+  background: #5eead4;
+}
+
+.timeline-curve-legend i.below {
+  background: #ff8fa0;
 }
 
 .timeline-curve-legend i.death {
