@@ -120,7 +120,15 @@ export interface RawStats {
   assists?: number;
   goldEarned?: number;
   totalDamageDealtToChampions?: number;
+  physicalDamageDealtToChampions?: number;
+  magicDamageDealtToChampions?: number;
+  trueDamageDealtToChampions?: number;
   totalDamageTaken?: number;
+  physicalDamageTaken?: number;
+  /** 不同客户端版本分别用 magical / magic 两种拼写 */
+  magicalDamageTaken?: number;
+  magicDamageTaken?: number;
+  trueDamageTaken?: number;
   visionScore?: number;
   totalMinionsKilled?: number;
   neutralMinionsKilled?: number;
@@ -708,7 +716,15 @@ export interface MatchScoreboardPlayer {
   cs: number;
   gold: number;
   damage: number;
+  /** 造成伤害的物理 / 魔法 / 真实拆分，旧缓存可能没有 */
+  physicalDamage?: number;
+  magicDamage?: number;
+  trueDamage?: number;
   damageTaken: number;
+  /** 承受伤害的物理 / 魔法 / 真实拆分，旧缓存可能没有 */
+  physicalDamageTaken?: number;
+  magicDamageTaken?: number;
+  trueDamageTaken?: number;
   heal: number;
   vision: number;
   win: boolean;

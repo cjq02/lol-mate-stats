@@ -1073,6 +1073,76 @@ function kilo(value) {
   return number >= 1000 ? `${(number / 1000).toFixed(1)}<small>K</small>` : `${Math.round(number)}`;
 }
 
+/** 按最大余数法把拆分占比凑成 100%，避免四舍五入后总和对不上 */
+function splitPercents(values) {
+  const total = values.reduce((sum, value) => sum + value, 0);
+  if (total <= 0) return [];
+  const raw = values.map((value) => (value / total) * 100);
+  const rounded = raw.map((value) => Math.floor(value));
+  const rest = 100 - rounded.reduce((sum, value) => sum + value, 0);
+  const order = raw
+    .map((value, index) => ({ index, fraction: value - Math.floor(value) }))
+    .sort((a, b) => b.fraction - a.fraction);
+  for (let index = 0; index < rest; index += 1) {
+    const target = order[index % order.length];
+    if (target) rounded[target.index] += 1;
+  }
+  return rounded;
+}
+
+/** 本局伤害/承伤的物理、魔法、真实拆分；任一拆分缺失时整行不渲染 */
+function damageSplitRowsHtml(rows) {
+  const blocks = rows
+    .map((row) => {
+      const parts = row.parts.filter((part) => Number(part.value) > 0);
+      const sum = parts.reduce((total, part) => total + Number(part.value), 0);
+      if (!parts.length || sum <= 0) return '';
+      const percents = splitPercents(parts.map((part) => Number(part.value)));
+      const visible = parts
+        .map((part, index) => ({ ...part, percent: percents[index] }))
+        .filter((part) => part.percent > 0);
+      const legend = visible
+        .map((part) => `${part.label} ${part.percent}%`)
+        .join(' · ');
+      const detail = parts
+        .map(
+          (part) =>
+            `${part.label} ${Math.round(Number(part.value)).toLocaleString('zh-CN')}`,
+        )
+        .join(' · ');
+      const totalValue = Number(row.total) > 0 ? Number(row.total) : sum;
+      const perMin =
+        Number(row.perMin) > 0
+          ? `<span class="damage-split-sub">分均 ${Math.round(
+              Number(row.perMin),
+            ).toLocaleString('zh-CN')}</span>`
+          : '';
+      const segments = visible
+        .map(
+          (part) =>
+            `<i class="damage-split-seg ${part.className}" style="width:${part.percent}%"></i>`,
+        )
+        .join('');
+      return `<div class="damage-split-row">
+        <div class="damage-split-head">
+          <span class="damage-split-label">${row.label}</span>
+          <b class="damage-split-total">${kilo(totalValue)}</b>
+          ${perMin}
+          <span class="damage-split-legend">${legend}</span>
+        </div>
+        <span class="damage-split-bar" title="${escapeHtml(
+          `${row.label}：${detail}`,
+        )}">${segments}</span>
+      </div>`;
+    })
+    .filter(Boolean);
+  if (!blocks.length) return '';
+  return `<div class="damage-split">
+    <div class="damage-split-title">伤害构成</div>
+    ${blocks.join('')}
+  </div>`;
+}
+
 function positionLabel(player, mode) {
   const gameMode = mode === undefined ? state.snapshot?.gameMode : mode;
   if (gameMode === 'ARAM') return '大乱斗';
@@ -2205,6 +2275,31 @@ function buildCard(player, isLocal, options = {}) {
       </div>`
     : '';
 
+  const thisGameDamageSplit = thisGame
+    ? damageSplitRowsHtml([
+        {
+          label: '造成',
+          total: thisGame.damage,
+          perMin: thisGame.damagePerMin,
+          parts: [
+            { label: '物理', className: 'physical', value: thisGame.physicalDamage },
+            { label: '魔法', className: 'magic', value: thisGame.magicDamage },
+            { label: '真实', className: 'true', value: thisGame.trueDamage },
+          ],
+        },
+        {
+          label: '承受',
+          total: thisGame.damageTaken,
+          perMin: thisGame.damageTakenPerMin,
+          parts: [
+            { label: '物理', className: 'physical', value: thisGame.physicalDamageTaken },
+            { label: '魔法', className: 'magic', value: thisGame.magicDamageTaken },
+            { label: '真实', className: 'true', value: thisGame.trueDamageTaken },
+          ],
+        },
+      ])
+    : '';
+
   const liveItems = itemIconsHtml(live?.items);
   const liveBlock =
     !thisGame && options.liveView && live
@@ -2283,6 +2378,7 @@ function buildCard(player, isLocal, options = {}) {
     ${thisGame ? radarBlock : ''}
     ${thisGame ? timelineBlock : ''}
     ${thisGame ? thisGameMetrics : ''}
+    ${thisGame ? thisGameDamageSplit : ''}
     ${thisGame ? itemRow : ''}
     ${thisGame ? '' : gameChips ? `<div class="games">${gameChips}</div>` : ''}
     ${thisGame ? '' : sparkBlock}

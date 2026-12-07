@@ -6006,6 +6006,92 @@ button.type-radar-champion-row:focus-visible {
   background: rgba(255, 255, 255, 0.022);
 }
 
+/* 本局伤害构成：物理 / 魔法 / 真实堆叠条 */
+.damage-split {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 8px 9px 9px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.05);
+  background: rgba(255, 255, 255, 0.022);
+}
+
+.damage-split-title {
+  font-size: 10.5px;
+  color: var(--muted);
+  letter-spacing: 0.04em;
+}
+
+.damage-split-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.damage-split-head {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 2px 6px;
+  font-size: 10.5px;
+  color: var(--muted);
+}
+
+.damage-split-label {
+  font-weight: 650;
+  color: #dbe6ff;
+}
+
+.damage-split-total {
+  font-size: 12px;
+  font-weight: 700;
+  color: #f2f6ff;
+  font-variant-numeric: tabular-nums;
+}
+
+.damage-split-total small {
+  margin-left: 1px;
+  font-size: 9.5px;
+  opacity: 0.75;
+}
+
+.damage-split-sub {
+  color: var(--muted-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.damage-split-legend {
+  margin-left: auto;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.damage-split-bar {
+  display: flex;
+  width: 100%;
+  height: 7px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.07);
+}
+
+.damage-split-seg {
+  height: 100%;
+}
+
+.damage-split-seg.physical {
+  background: #ff9f6e;
+}
+
+.damage-split-seg.magic {
+  background: #8b8cff;
+}
+
+.damage-split-seg.true {
+  background: #dbe6ff;
+}
+
 /* 本局出装 */
 
 .items {
