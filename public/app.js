@@ -5449,8 +5449,12 @@ function timelinePlayersHtml(timeline, self, activeId) {
   if (!players.length) return '';
   const selfId = Number(self?.participantId);
   const teamId = Number(self?.teamId);
+  // 页签顺序是「我 → 己方 → 敌方」，在第一个敌方前插一个弹性占位，让两组左右分开
+  const firstEnemyIndex = self
+    ? players.findIndex((player) => Number(player.teamId) !== teamId)
+    : -1;
   return players
-    .map((player) => {
+    .map((player, index) => {
       const id = Number(player.participantId);
       const champion = player.championName ?? `玩家 ${id}`;
       const name = player.name ? String(player.name) : champion;
@@ -5461,9 +5465,14 @@ function timelinePlayersHtml(timeline, self, activeId) {
       if (isSelf) classes.push('self');
       if (isEnemy) classes.push('enemy');
       const title = `${name} · ${champion}`;
-      return `<button class="${classes.join(' ')}" type="button" role="tab" aria-selected="${
-        id === Number(activeId)
-      }" data-timeline-player="${id}" title="${escapeHtml(title)}">${champIconHtml(
+      const gap = index === firstEnemyIndex
+        ? '<span class="timeline-players-gap" aria-hidden="true"></span>'
+        : '';
+      return `${gap}<button class="${classes.join(
+        ' ',
+      )}" type="button" role="tab" aria-selected="${id === Number(
+        activeId,
+      )}" data-timeline-player="${id}" title="${escapeHtml(title)}">${champIconHtml(
         player.championId,
         champion,
         'sm',

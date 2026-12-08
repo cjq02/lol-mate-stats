@@ -3852,12 +3852,19 @@ button.type-radar-champion-row:focus-visible {
   display: flex;
   flex: 0 0 auto;
   align-items: center;
+  justify-content: space-between;
   gap: 4px;
   padding: 8px 14px;
   border-bottom: 1px solid var(--line);
   background: rgba(255, 255, 255, 0.01);
   overflow-x: auto;
   scrollbar-width: thin;
+}
+
+/* 己方页签靠左、敌方页签靠右，窄屏时占位收缩并整体横向滚动 */
+.timeline-players-gap {
+  flex: 1 1 auto;
+  min-width: 4px;
 }
 
 .timeline-player-tab {
