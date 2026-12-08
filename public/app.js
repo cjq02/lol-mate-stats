@@ -5431,6 +5431,48 @@ function timelinePlayerFor(detail, timeline) {
   return timelineSelfPlayer(detail, timeline) ?? players[0];
 }
 
+/** 本局 10 人在各摘要指标上的名次；并列同名次，名次数按实际参与人数 */
+function timelineSummaryRanks(timeline) {
+  const players = Array.isArray(timeline?.players) ? timeline.players : [];
+  const livesOf = (player) => (Array.isArray(player?.lives) ? player.lives : []);
+  const sumOf = (player, field) =>
+    livesOf(player).reduce((sum, life) => sum + (Number(life?.[field]) || 0), 0);
+  const metrics = {
+    // 命数越少越好，取负数后同样按降序排
+    lives: (player) => -livesOf(player).length,
+    kda: (player) =>
+      ((Number(player?.kills) || 0) + (Number(player?.assists) || 0)) /
+      Math.max(1, Number(player?.deaths) || 0),
+    longest: (player) => Math.max(0, ...livesOf(player).map((life) => Number(life?.aliveMs) || 0)),
+    average: (player) => {
+      const lives = livesOf(player);
+      return lives.length ? sumOf(player, 'aliveMs') / lives.length : 0;
+    },
+    cs: (player) => sumOf(player, 'cs'),
+    gold: (player) => sumOf(player, 'gold'),
+    damage: (player) => Number(player?.damage) || 0,
+    damageTaken: (player) => Number(player?.damageTaken) || 0,
+  };
+  const result = {};
+  for (const [key, valueOf] of Object.entries(metrics)) {
+    const ranked = players
+      .map((player) => ({ id: Number(player?.participantId), value: valueOf(player) }))
+      .filter((item) => Number.isFinite(item.value))
+      .sort((a, b) => b.value - a.value);
+    const ranks = new Map();
+    let lastValue = null;
+    let lastRank = 0;
+    ranked.forEach((item, index) => {
+      const rank = item.value === lastValue ? lastRank : index + 1;
+      lastValue = item.value;
+      lastRank = rank;
+      ranks.set(item.id, rank);
+    });
+    result[key] = { ranks, total: ranked.length };
+  }
+  return result;
+}
+
 /** 我排在最前，其余按己方、敌方分组，方便直接切换 */
 function timelineOrderedPlayers(timeline, self) {
   const players = Array.isArray(timeline?.players) ? timeline.players : [];
@@ -6104,20 +6146,36 @@ function renderTimeline(timeline, detail, cached) {
     : 0;
   const totalCs = lives.reduce((sum, life) => sum + (Number(life.cs) || 0), 0);
   const totalGold = lives.reduce((sum, life) => sum + (Number(life.gold) || 0), 0);
+  const ranks = timelineSummaryRanks(timeline);
+  const rankHtml = (key, label) => {
+    const entry = ranks[key];
+    const rank = entry?.ranks.get(Number(player.participantId));
+    if (!rank || entry.total < 2) return '';
+    const tip =
+      key === 'lives'
+        ? `本局命数第 ${rank} 名（越少越靠前）· 共 ${entry.total} 人`
+        : `本局${label}第 ${rank} 名 · 共 ${entry.total} 人`;
+    return `<span class="timeline-summary-rank ${rankClass(
+      rank,
+    )}" title="${escapeHtml(tip)}">#${rank}</span>`;
+  };
   const summary = [
-    ['条命', String(lives.length)],
-    ['KDA', `${Number(player.kills) || 0} / ${Number(player.deaths) || 0} / ${Number(player.assists) || 0}`],
-    ['最长存活', gameClock(longest / 1000)],
-    ['平均存活', gameClock(average / 1000)],
-    ['补刀', `+${totalCs}`],
-    ['经济', `+${timelineGoldText(totalGold)}`],
-    ['整局伤害', timelineGoldText(player.damage)],
-    ['整局承伤', timelineGoldText(player.damageTaken)],
+    ['条命', String(lives.length), 'lives'],
+    ['KDA', `${Number(player.kills) || 0} / ${Number(player.deaths) || 0} / ${Number(player.assists) || 0}`, 'kda'],
+    ['最长存活', gameClock(longest / 1000), 'longest'],
+    ['平均存活', gameClock(average / 1000), 'average'],
+    ['补刀', `+${totalCs}`, 'cs'],
+    ['经济', `+${timelineGoldText(totalGold)}`, 'gold'],
+    ['整局伤害', timelineGoldText(player.damage), 'damage'],
+    ['整局承伤', timelineGoldText(player.damageTaken), 'damageTaken'],
   ];
   els.timelineSummary.innerHTML = summary
     .map(
-      ([label, value]) =>
-        `<div class="timeline-summary-item"><small>${label}</small><b>${value}</b></div>`,
+      ([label, value, key]) =>
+        `<div class="timeline-summary-item"><small>${label}</small><b>${value}</b>${rankHtml(
+          key,
+          label,
+        )}</div>`,
     )
     .join('');
 

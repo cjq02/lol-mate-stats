@@ -3957,6 +3957,21 @@ button.type-radar-champion-row:focus-visible {
   font-variant-numeric: tabular-nums;
 }
 
+/* 摘要数值旁的本局名次，颜色沿用 1–10 名从金到灰的档位 */
+.timeline-summary-rank {
+  flex: none;
+  padding: 1px 4px;
+  border-radius: 4px;
+  font-size: 10.5px;
+  font-weight: var(--rank-weight, 800);
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: var(--rank-color, #9aa8c7);
+  background: color-mix(in srgb, var(--rank-color, #9aa8c7) 12%, transparent);
+  cursor: help;
+}
+
 .timeline-list {
   flex: 1 1 auto;
   min-height: 0;
