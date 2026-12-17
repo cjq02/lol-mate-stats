@@ -16,6 +16,8 @@ import { LANE_NAMES } from './constants.js';
 export const BAD_GAME_SCORE = 25;
 /** 略低于正常水平，算“小坑” */
 export const MILD_BAD_GAME_SCORE = 30;
+/** 单场评分达到此分数算“高分场次” */
+export const HIGH_GAME_SCORE = 60;
 /** 多项数据严重不达标，算“巨坑” */
 export const SEVERE_BAD_GAME_SCORE = 20;
 /** 极端局评分封顶 */
@@ -984,6 +986,8 @@ export function summarize(games: AnalyzedGame[], signals: AccountSignals = {}): 
   const afkRate = sorted.length ? afkGames / sorted.length : 0;
   // 坑场次按单场评分统一计算，包含小坑 / 很坑 / 巨坑
   const pitGames = sorted.filter((game) => Number(game.score) < MILD_BAD_GAME_SCORE).length;
+  // 高分场次按单场评分统一计算，包含 60 分
+  const highScoreGames = sorted.filter((game) => Number(game.score) >= HIGH_GAME_SCORE).length;
 
   const positionCounts = new Map<Lane, number>();
   for (const game of sorted) {
@@ -1061,6 +1065,7 @@ export function summarize(games: AnalyzedGame[], signals: AccountSignals = {}): 
     afkGames,
     afkRate,
     pitGames,
+    highScoreGames,
     avgKda: round(avgKda, 2),
     avgScore: round(avgScore, 1),
     avgRank,

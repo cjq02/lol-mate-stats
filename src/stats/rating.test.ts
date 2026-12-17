@@ -3074,6 +3074,18 @@ test('坑场次只统计 30 分以下，包含小坑、很坑和巨坑', () => {
   assert.equal(summary.pitGames, 4);
 });
 
+test('高分场次只统计 60 分及以上', () => {
+  const summary = summarize([
+    makeGame(1, 'MID', { score: 60 }),
+    makeGame(2, 'MID', { score: 59.9 }),
+    makeGame(3, 'MID', { score: 75 }),
+    makeGame(4, 'MID', { score: 80 }),
+    makeGame(5, 'MID', { score: 45 }),
+  ]);
+  assert.equal(summary.games, 5);
+  assert.equal(summary.highScoreGames, 3);
+});
+
 test('识别同队共享 teamParticipantId 的开黑玩家', () => {
   const sizes = premadeSizesByPuuid([
     [

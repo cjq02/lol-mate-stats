@@ -5880,6 +5880,11 @@ button.type-radar-champion-row:focus-visible {
   color: #ff4d6d;
 }
 
+.metric.good-metric,
+.metric.good-metric b {
+  color: #5eead4;
+}
+
 /* 近期对局条 */
 
 /* 近期评分走势 */
@@ -5998,7 +6003,7 @@ button.type-radar-champion-row:focus-visible {
   gap: 7px;
 }
 
-/* 对局阶段：默认只保留坑场次，其余指标点按钮展开 */
+/* 对局阶段：默认只保留坑场次和高分场次，其余指标点按钮展开 */
 .card.metrics-collapsed .metrics {
   display: none;
 }

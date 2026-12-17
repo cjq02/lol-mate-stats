@@ -554,6 +554,8 @@ const RATING_TONES = [
  */
 /** 平均排名至少需要 3 场同样人数、有评分的对局，避免 1 场第 2 名被显示成“平均 #2” */
 const MIN_AVG_RANK_GAMES = 3;
+/** 高分场次阈值，与后端 rating.ts 的 HIGH_GAME_SCORE 保持一致 */
+const HIGH_GAME_SCORE = 60;
 
 const MATCH_SCORE_BANDS = RATING_TONES.map((tone, index) => {
   const upper = index === 0 ? null : RATING_TONES[index - 1].min - 1;
@@ -1916,6 +1918,12 @@ function buildCard(player, isLocal, options = {}) {
   const pitGames = Number.isFinite(Number(recent?.pitGames))
     ? Number(recent.pitGames)
     : risk?.badGames ?? 0;
+  const highScoreGames = Number.isFinite(Number(recent?.highScoreGames))
+    ? Number(recent.highScoreGames)
+    : games.filter(
+        (game) =>
+          !(game.tags ?? []).includes('重开') && Number(game.score) >= HIGH_GAME_SCORE,
+      ).length;
   const baseline = player.baseline;
   const championStats = player.championStats;
   const championOverall = player.championOverall;
@@ -2043,6 +2051,9 @@ function buildCard(player, isLocal, options = {}) {
         pitGames / Math.max(1, recent.games) >= 0.5 ? ' is-high' : ''
       }" title="近 ${recent.games} 场中 ${pitGames} 场单场评分 < 30，包含小坑 / 很坑 / 巨坑"><span>坑场次</span><b>${pitGames} / ${recent.games}</b></div>`
     : '';
+  const highMetric = recent
+    ? `<div class="metric good-metric" title="近 ${recent.games} 场中 ${highScoreGames} 场单场评分 ≥ ${HIGH_GAME_SCORE}"><span>高分场次</span><b>${highScoreGames} / ${recent.games}</b></div>`
+    : '';
   const metricCells = recent
     ? [
         `<div class="metric"><span>近期胜率</span><b>${winRatePct(recent.winRate)}</b></div>`,
@@ -2063,14 +2074,14 @@ function buildCard(player, isLocal, options = {}) {
       ].join('')
     : '';
 
-  // 对局阶段卡片太高：除坑场次外，其余指标默认收起，点按钮再展开
+  // 对局阶段卡片太高：除坑场次和高分场次外，其余指标默认收起，点按钮再展开
   const metricsSummary = options.liveView
-    ? `<div class="metrics-summary">${pitMetric}<button type="button" class="metrics-toggle" data-action="metrics" aria-expanded="false">展开其余指标</button></div>`
+    ? `<div class="metrics-summary">${pitMetric}${highMetric}<button type="button" class="metrics-toggle" data-action="metrics" aria-expanded="false">展开其余指标</button></div>`
     : '';
   const metrics = recent
     ? options.liveView
       ? `<div class="metrics recent-metrics">${metricCells}</div>`
-      : `<div class="metrics">${metricCells}${risk ? pitMetric : ''}</div>`
+      : `<div class="metrics">${metricCells}${risk ? pitMetric : ''}${highMetric}</div>`
     : '';
 
   // 大乱斗英雄随机，“常用英雄”没有参考意义
@@ -4185,6 +4196,7 @@ function matchListSummary(games) {
   let mvp = 0;
   let svp = 0;
   let bad = 0;
+  let high = 0;
   let afk = 0;
   const scoreBands = MATCH_SCORE_BANDS.map(() => 0);
   // 只把人数一致的场次放在一起平均，避免第 2/7 和第 2/10 混算
@@ -4200,6 +4212,7 @@ function matchListSummary(games) {
       scoreSum += score;
       scoreCount += 1;
       scoreBands[matchScoreBandIndex(score)] += 1;
+      if (score >= HIGH_GAME_SCORE) high += 1;
       if (best === null || score > best) best = score;
       if (worst === null || score < worst) worst = score;
     }
@@ -4236,6 +4249,7 @@ function matchListSummary(games) {
     mvp,
     svp,
     bad,
+    high,
     afk,
     scoreBands,
     scoreCount,
@@ -4332,9 +4346,11 @@ function renderMatchesSummary(games, baseline = null) {
   const mvpRate = summary.games ? summary.mvp / summary.games : null;
   const svpRate = summary.games ? summary.svp / summary.games : null;
   const badRate = summary.games ? summary.bad / summary.games : null;
+  const highRate = summary.games ? summary.high / summary.games : null;
   const baseMvpRate = base ? base.mvp / baseGames : null;
   const baseSvpRate = base ? base.svp / baseGames : null;
   const baseBadRate = base ? base.bad / baseGames : null;
+  const baseHighRate = base ? base.high / baseGames : null;
   const mvpDelta = summaryDeltaHtml(mvpRate, baseMvpRate, {
     percent: true,
     title: base ? `对比后 ${baseGames} 场：MVP 率 ${pct(baseMvpRate, 1)}` : '',
@@ -4346,6 +4362,10 @@ function renderMatchesSummary(games, baseline = null) {
   const badDelta = summaryDeltaHtml(badRate, baseBadRate, {
     percent: true,
     title: base ? `对比后 ${baseGames} 场：坑率 ${pct(baseBadRate, 1)}` : '',
+  });
+  const highDelta = summaryDeltaHtml(highRate, baseHighRate, {
+    percent: true,
+    title: base ? `对比后 ${baseGames} 场：高分率 ${pct(baseHighRate, 1)}` : '',
   });
   const scoreSub =
     summary.best === null
@@ -4391,6 +4411,11 @@ function renderMatchesSummary(games, baseline = null) {
       <span class="summary-label">坑场次</span>
       <b class="summary-value${summary.bad ? ' loss' : ''}">${summary.bad}${badDelta}</b>
       <span class="summary-sub">${summary.afk ? `逃跑 ${summary.afk} 场` : '无逃跑'}</span>
+    </div>`,
+    `<div class="summary-cell">
+      <span class="summary-label">高分场次</span>
+      <b class="summary-value${summary.high ? ' win' : ''}">${summary.high}${highDelta}</b>
+      <span class="summary-sub">单场评分 ${HIGH_GAME_SCORE}+ · ${pct(highRate, 1)}</span>
     </div>`,
   ];
   els.matchesSummary.innerHTML = `<div class="matches-summary-grid">${cells.join(

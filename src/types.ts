@@ -378,6 +378,8 @@ export interface RecentSummary {
   afkRate: number;
   /** 近 N 场中被判为小坑/很坑/巨坑的场次（单场评分 < 30） */
   pitGames: number;
+  /** 近 N 场中单场评分 ≥ 60 的高分场次 */
+  highScoreGames: number;
   avgKda: number;
   avgScore: number;
   /** 最近 N 场有排名对局的平均评分名次（1 最好，双方 10 人） */
