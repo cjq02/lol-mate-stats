@@ -150,9 +150,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   const source = options.source;
   const host = options.host ?? '127.0.0.1';
   const clients = new Set<ServerResponse>();
-  /** 启动后等待旧页签自动重连的时间，命中就不再新开页签 */
+  /** 启动后等待旧页签自动重连的时间，命中就刷新旧页签，超时后不再干预页面 */
   const STARTUP_REUSE_WINDOW_MS = 1_500;
-  let url = '';
   let startupSettled = !options.open;
   let startupTimer: NodeJS.Timeout | undefined;
 
@@ -163,15 +162,11 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       clearTimeout(startupTimer);
       startupTimer = undefined;
     }
-    if (reused) {
-      if (!options.quiet) logTag('web', '检测到已打开的面板，已刷新现有页签');
-      for (const client of clients) {
-        if (!client.writableEnded) client.write('event: reload\ndata: {}\n\n');
-      }
-      return;
+    if (!reused) return;
+    if (!options.quiet) logTag('web', '检测到已打开的面板，已刷新现有页签');
+    for (const client of clients) {
+      if (!client.writableEnded) client.write('event: reload\ndata: {}\n\n');
     }
-    if (!options.quiet) logTag('web', '正在打开浏览器…');
-    openBrowser(url);
   };
 
   const server: Server = createServer((req, res) => {
@@ -192,7 +187,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   });
 
   const port = await listenFixed(server, options.port, host);
-  url = `http://${host === '0.0.0.0' ? '127.0.0.1' : host}:${port}`;
+  const url = `http://${host === '0.0.0.0' ? '127.0.0.1' : host}:${port}`;
 
   if (!options.quiet) {
     logTag('web', `面板已启动：${url}`);
@@ -1787,18 +1782,4 @@ function probePanelHealth(port: number): Promise<{ ok: boolean; pid?: number }> 
     });
     req.end();
   });
-}
-
-export function openBrowser(url: string): void {
-  try {
-    if (process.platform === 'win32') {
-      execFile('cmd', ['/c', 'start', '', url], { windowsHide: true }, () => undefined);
-    } else if (process.platform === 'darwin') {
-      execFile('open', [url], () => undefined);
-    } else {
-      execFile('xdg-open', [url], () => undefined);
-    }
-  } catch {
-    /* 打开浏览器失败不影响面板使用 */
-  }
 }

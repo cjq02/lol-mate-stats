@@ -11,7 +11,7 @@ import { ReportCollector } from './stats/collector.js';
 import { closeDb, DB_CONFIGURED, DB_DESCRIPTION, initDb } from './stats/store.js';
 import { LiveSource } from './watcher.js';
 import { DemoSource } from './demo.js';
-import { openBrowser, startServer } from './server.js';
+import { startServer } from './server.js';
 import { printReports } from './report.js';
 import { colorize, dim, fail, header, logTag, ok, sleep, warn } from './util.js';
 
@@ -584,7 +584,7 @@ ${header('命令')}
 ${header('参数')}
   -p, --port <n>   面板端口，默认 51730（固定端口）
   -r, --recent <n> 每位玩家读取的场次，默认 10
-      --no-open    不自动打开浏览器
+      --no-open    不刷新已打开的面板页签
       --json       以 JSON 输出（once / scan）
       --quiet      减少日志
       --token <t>  手动指定 LCU remoting token
