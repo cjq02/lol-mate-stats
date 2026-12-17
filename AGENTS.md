@@ -108,9 +108,20 @@
 - 新增缓存前先明确失效策略；报告缓存在出现新对局前有效。
 - 连接失败后按现有 30 秒重试机制降级，不要阻塞面板启动。
 
+## 改完代码后的顺序（2026-12-17 定）
+
+**固定顺序：先拉代码 → 再提交代码 → 最后重启服务。不要先重启再提交。**
+
+1. `git pull --ff-only`（先同步远端；被拒/分叉就停下报告，不 merge / rebase / force push）。
+2. 验证/构建：`npm run typecheck && npm test`；改 `src/` 还要 `npm run build`。
+3. `git add` 相关文件 → `git commit` → `git push origin` 当前分支。
+4. **最后再重启服务**：改 `src/` 用
+   `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\restart-panel.ps1`
+   （构建后隐藏重启，端口 51730，带 `--no-open`）；只改 `public/` 静态资源无需构建/重启，浏览器刷新即可；只改文档等可跳过。
+
 ## Git 与提交
 
-- 完成一个可运行的改动后，**自动提交并推送到 `origin` 当前分支**，不需要再询问用户。
+- 按上面顺序先 pull，完成一个可运行的改动后，**自动提交并推送到 `origin` 当前分支**，不需要再询问用户。
 - 提交或推送前先跑 `npm run typecheck && npm test`，改完 `src/` 还要执行 `npm run build`；失败则先修复，不要提交半成品。
 - 提交消息使用中文，保留 Conventional Commits 前缀，例如：
   - `feat: 新增对局详情缓存`
