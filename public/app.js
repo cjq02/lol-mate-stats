@@ -2596,6 +2596,24 @@ async function fetchSnapshot() {
   }
 }
 
+/** 把浏览器实际收到的帧回写到本地诊断端点，便于对照后端推送记录 */
+function reportClientFrame(frame, result) {
+  try {
+    void fetch('/api/client-log', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        rev: frame?.rev ?? null,
+        frameAt: frame?.at ?? '',
+        reason: frame?.reason ?? '',
+        ...result,
+      }),
+    }).catch(() => {});
+  } catch {
+    /* 诊断上报失败不影响面板 */
+  }
+}
+
 function connectStream() {
   if (!('EventSource' in window)) {
     setInterval(fetchSnapshot, 5000);
@@ -2604,11 +2622,20 @@ function connectStream() {
 
   const source = new EventSource('/api/stream');
   source.addEventListener('snapshot', (event) => {
+    const started = performance.now();
+    let frame;
     try {
-      applySnapshot(JSON.parse(event.data));
+      frame = JSON.parse(event.data);
+      applySnapshot(frame.snapshot);
       setLive(true);
-    } catch {
-      /* 忽略异常数据帧 */
+      reportClientFrame(frame, { applyMs: performance.now() - started, ok: true });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      reportClientFrame(frame ?? {}, {
+        applyMs: performance.now() - started,
+        ok: false,
+        error: message,
+      });
     }
   });
   // 服务重启后复用已打开的页签：直接刷新当前页面，不再新开标签

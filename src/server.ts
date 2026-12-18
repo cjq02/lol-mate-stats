@@ -13,13 +13,14 @@ import { fileURLToPath } from 'node:url';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import type { DataSource } from './source.js';
-import type { GameContext, GameModeKey } from './types.js';
+import type { GameContext, GameModeKey, Snapshot } from './types.js';
 import { buildAnalysisMessages, buildChampSelectAnalysisMessages, buildLiveAnalysisMessages, buildLiveFollowUpMessages, getAiConfig, streamChatCompletion } from './ai.js';
 import {
   DATA_DIR,
   getAiAnalysis,
   getLiveAiAnalysis,
   getLiveAiAnalysisByGame,
+  getStoreStatus,
   linkLiveAnalysisToGameByArchive,
   saveAiAnalysis,
   saveLiveAiAnalysis,
@@ -35,6 +36,15 @@ import {
   parseChampionRangeScope,
 } from './stats/archive.js';
 import { logTag, mapLimit } from './util.js';
+import {
+  consumeReason,
+  getDiagnostics,
+  getHealthDiagnostics,
+  noteReason,
+  noteSnapshot,
+  recordClientFrame,
+  recordError,
+} from './diag.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -186,6 +196,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         if (!startupSettled) settleStartup(true);
       },
     ).catch((error) => {
+      recordError('server', error);
       if (!res.headersSent) {
         res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
       }
@@ -219,6 +230,15 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   };
 }
 
+/** SSE 帧的粗粒度来源，供诊断时对照「后端为什么推这一帧」 */
+function describeSnapshotReason(snapshot: Snapshot): string {
+  if (snapshot.error) return '错误';
+  if (snapshot.collecting) return '采集中';
+  if (snapshot.inGame) return '对局中';
+  if (snapshot.inChampSelect) return '选人阶段';
+  return '空闲';
+}
+
 async function handleRequest(
   req: IncomingMessage,
   res: ServerResponse,
@@ -248,7 +268,26 @@ async function handleRequest(
       phase: snapshot.phase,
       inChampSelect: snapshot.inChampSelect,
       updatedAt: snapshot.updatedAt,
+      streamClients: clients.size,
+      db: getStoreStatus(),
+      ...getHealthDiagnostics(),
     });
+    return;
+  }
+
+  if (method === 'GET' && url.pathname === '/api/diag') {
+    sendJson(res, 200, {
+      ok: true,
+      streamClients: clients.size,
+      db: getStoreStatus(),
+      ...getDiagnostics(),
+    });
+    return;
+  }
+
+  if (method === 'POST' && url.pathname === '/api/client-log') {
+    recordClientFrame(await readJsonBody(req));
+    sendJson(res, 200, { ok: true });
     return;
   }
 
@@ -472,12 +511,15 @@ async function handleRequest(
     });
     res.write('retry: 1000\n\n');
 
-    const send = (snapshot: unknown): void => {
+    const send = (snapshot: Snapshot): void => {
       if (res.writableEnded) return;
-      res.write(`event: snapshot\ndata: ${JSON.stringify(snapshot)}\n\n`);
+      const reason = consumeReason(describeSnapshotReason(snapshot));
+      const meta = noteSnapshot(reason);
+      res.write(`event: snapshot\ndata: ${JSON.stringify({ ...meta, snapshot })}\n\n`);
     };
 
     clients.add(res);
+    noteReason('连接时快照');
     send(source.getSnapshot());
     onStreamClient?.();
     const unsubscribe = source.subscribe(send);
@@ -507,6 +549,7 @@ async function handleRequest(
 
   if (method === 'POST' && url.pathname === '/api/refresh') {
     try {
+      noteReason('手动刷新');
       await source.refresh();
       sendJson(res, 200, { ok: true, snapshot: source.getSnapshot() });
     } catch (error) {

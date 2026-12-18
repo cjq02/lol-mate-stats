@@ -2,6 +2,7 @@ import https from 'node:https';
 import { Buffer } from 'node:buffer';
 import type { IncomingHttpHeaders } from 'node:http';
 import type { LcuConnection } from '../types.js';
+import { recordTiming } from '../diag.js';
 
 export class LcuError extends Error {
   constructor(
@@ -124,9 +125,11 @@ export class LcuHttp {
     timeoutMs = 15_000,
   ): Promise<LcuRawResponse> {
     await this.acquire();
+    const startedAt = Date.now();
     try {
       return await this.rawInner(method, path, body, timeoutMs);
     } finally {
+      recordTiming(`lcu:${method}`, Date.now() - startedAt);
       this.release();
     }
   }

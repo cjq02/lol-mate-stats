@@ -15,6 +15,7 @@ import type {
   SummonerInfo,
 } from '../types.js';
 import { logTag, mapLimit, round, toNumber, truncate } from '../util.js';
+import { recordTiming } from '../diag.js';
 import type { ChampionSummary, LcuApi } from '../lcu/api.js';
 import { LcuError } from '../lcu/http.js';
 import { liveItemIds } from '../lcu/live.js';
@@ -641,36 +642,41 @@ export class ReportCollector {
     context?: GameContext,
     options: { force?: boolean } = {},
   ): Promise<PlayerReport[]> {
-    const members = [...(session.myTeam ?? [])].sort((a, b) => a.cellId - b.cellId);
-    if (!members.length) return [];
+    const startedAt = Date.now();
+    try {
+      const members = [...(session.myTeam ?? [])].sort((a, b) => a.cellId - b.cellId);
+      if (!members.length) return [];
 
-    const championMap = await this.getChampionMap(options.force);
+      const championMap = await this.getChampionMap(options.force);
 
-    // 第一步：先把名字等基础信息填上，界面可以立即显示占位卡片
-    const bases = await mapLimit(members, 5, async (member) => {
-      const info = await this.getSummoner(member.summonerId, options.force);
-      return this.buildBaseReport(member, info, championMap, context);
-    });
-    onProgress?.(bases);
+      // 第一步：先把名字等基础信息填上，界面可以立即显示占位卡片
+      const bases = await mapLimit(members, 5, async (member) => {
+        const info = await this.getSummoner(member.summonerId, options.force);
+        return this.buildBaseReport(member, info, championMap, context);
+      });
+      onProgress?.(bases);
 
-    // 第二步：并发拉取战绩；每完成一个就推送一次，避免长时间空白
-    const reports = [...bases];
-    await mapLimit(members, this.options.concurrency, async (member, index) => {
-      const base = bases[index] as PlayerReport;
-      const report = await this.buildFullReport(
-        member,
-        base,
-        championMap,
-        context,
-        options.force,
-      );
-      reports[index] = report;
-      onProgress?.([...reports]);
-    });
+      // 第二步：并发拉取战绩；每完成一个就推送一次，避免长时间空白
+      const reports = [...bases];
+      await mapLimit(members, this.options.concurrency, async (member, index) => {
+        const base = bases[index] as PlayerReport;
+        const report = await this.buildFullReport(
+          member,
+          base,
+          championMap,
+          context,
+          options.force,
+        );
+        reports[index] = report;
+        onProgress?.([...reports]);
+      });
 
-    await this.attachHistoryInsights(reports, context?.mode);
-    await this.attachPlayerRelations(reports);
-    return reports;
+      await this.attachHistoryInsights(reports, context?.mode);
+      await this.attachPlayerRelations(reports);
+      return reports;
+    } finally {
+      recordTiming('collect', Date.now() - startedAt);
+    }
   }
 
   /**

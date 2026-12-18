@@ -33,6 +33,21 @@ export const DB_DESCRIPTION = DB_CONFIGURED
 /** 数据库暂时不可用时，隔多久再重试，避免每个请求都卡在连接超时上 */
 const RETRY_AFTER_MS = 30_000;
 
+/** 健康检查用：只读状态，不触发连接，也不返回密码 */
+export function getStoreStatus(): {
+  configured: boolean;
+  connected: boolean;
+  description: string;
+  retryAfterMs: number;
+} {
+  return {
+    configured: DB_CONFIGURED,
+    connected: Boolean(pool),
+    description: DB_DESCRIPTION,
+    retryAfterMs: Math.max(0, retryAt - Date.now()),
+  };
+}
+
 let pool: Pool | undefined;
 let connecting: Promise<Pool | undefined> | undefined;
 let retryAt = 0;
