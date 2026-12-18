@@ -103,7 +103,14 @@ const CONTENT_TYPES: Record<string, string> = {
   '.ico': 'image/x-icon',
 };
 
-const STATIC_FILES = new Set(['/', '/index.html', '/app.js', '/style.css', '/favicon.ico']);
+const STATIC_FILES = new Set([
+  '/',
+  '/index.html',
+  '/app.js',
+  '/style.css',
+  '/favicon.ico',
+  '/lol-logo.png',
+]);
 const fileCache = new Map<
   string,
   { body: Buffer; type: string; mtimeMs: number; size: number }
