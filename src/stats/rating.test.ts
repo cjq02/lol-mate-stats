@@ -3675,9 +3675,75 @@ test('普通投降不会被当成重开', () => {
   assert.equal(isRemakeGame(game), false, '13 分钟的投降局不应标记为重开');
 });
 
-test('early surrender 仍然识别为重开', () => {
+test('early surrender 且 3 分钟内且有玩家 0/0/0 才算重开', () => {
   const block = {
     gameId: 9_007,
+    queueId: 420,
+    gameLength: 150,
+    teams: [
+      {
+        teamId: 100,
+        isWinningTeam: true,
+        players: [
+          {
+            championId: 1,
+            stats: { WIN: 1, kills: 0, deaths: 0, assists: 0, gameEndedInEarlySurrender: 1 },
+          },
+        ],
+      },
+      {
+        teamId: 200,
+        isWinningTeam: false,
+        players: [
+          {
+            championId: 2,
+            stats: { WIN: 0, kills: 1, deaths: 2, assists: 3, gameEndedInEarlySurrender: 1 },
+          },
+        ],
+      },
+    ],
+  };
+  const game = endOfGameToRawGame(block, [{ puuid: 'p1' }, { puuid: 'p2' }], 5_000_000);
+  assert.ok(game, '结算数据应能转换成对局');
+  assert.equal(isRemakeGame(game), true, 'early surrender 满足时长和 0/0/0 前提才算重开');
+});
+
+test('短时长但没有玩家 0/0/0 不算重开', () => {
+  const block = {
+    gameId: 9_008,
+    queueId: 450,
+    gameLength: 150,
+    teams: [
+      {
+        teamId: 100,
+        isWinningTeam: true,
+        players: [
+          {
+            championId: 1,
+            stats: { WIN: 1, kills: 1, deaths: 0, assists: 2, gameEndedInEarlySurrender: 1 },
+          },
+        ],
+      },
+      {
+        teamId: 200,
+        isWinningTeam: false,
+        players: [
+          {
+            championId: 2,
+            stats: { WIN: 0, kills: 0, deaths: 1, assists: 0, gameEndedInEarlySurrender: 1 },
+          },
+        ],
+      },
+    ],
+  };
+  const game = endOfGameToRawGame(block, [{ puuid: 'p1' }, { puuid: 'p2' }], 5_000_000);
+  assert.ok(game, '结算数据应能转换成对局');
+  assert.equal(isRemakeGame(game), false, '没人 KDA 全为 0 时，短时长早投也不算重开');
+});
+
+test('有玩家 0/0/0 但超过 3 分钟不算重开', () => {
+  const block = {
+    gameId: 9_009,
     queueId: 420,
     gameLength: 240,
     teams: [
@@ -3685,21 +3751,54 @@ test('early surrender 仍然识别为重开', () => {
         teamId: 100,
         isWinningTeam: true,
         players: [
-          { championId: 1, stats: { WIN: 1, gameEndedInEarlySurrender: 1 } },
+          {
+            championId: 1,
+            stats: { WIN: 1, kills: 0, deaths: 0, assists: 0, gameEndedInEarlySurrender: 1 },
+          },
         ],
       },
       {
         teamId: 200,
         isWinningTeam: false,
         players: [
-          { championId: 2, stats: { WIN: 0, gameEndedInEarlySurrender: 1 } },
+          {
+            championId: 2,
+            stats: { WIN: 0, kills: 1, deaths: 2, assists: 3, gameEndedInEarlySurrender: 1 },
+          },
         ],
       },
     ],
   };
   const game = endOfGameToRawGame(block, [{ puuid: 'p1' }, { puuid: 'p2' }], 5_000_000);
   assert.ok(game, '结算数据应能转换成对局');
-  assert.equal(isRemakeGame(game), true, 'early surrender 应标记为重开');
+  assert.equal(isRemakeGame(game), false, '超过 3 分钟即使有 0/0/0 玩家也不算重开');
+});
+
+test('3 分钟内有人 0/0/0 时，没有 early surrender 也算重开', () => {
+  const block = {
+    gameId: 9_010,
+    queueId: 450,
+    gameLength: 120,
+    teams: [
+      {
+        teamId: 100,
+        isWinningTeam: true,
+        players: [
+          { championId: 1, stats: { WIN: 1, kills: 0, deaths: 0, assists: 0 } },
+        ],
+      },
+      {
+        teamId: 200,
+        isWinningTeam: false,
+        players: [
+          { championId: 2, stats: { WIN: 0, kills: 0, deaths: 2, assists: 0 } },
+        ],
+      },
+    ],
+  };
+  const game = endOfGameToRawGame(block, [{ puuid: 'p1' }, { puuid: 'p2' }], 5_000_000);
+  assert.ok(game, '结算数据应能转换成对局');
+  assert.equal(isRemakeGame(game), true, '短时长加 0/0/0 玩家足够判为重开');
 });
 
 console.log('finished-game');

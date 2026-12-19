@@ -21,6 +21,7 @@ import {
   badLevelOfScore,
   gameFlagTags,
   gameFlags,
+  hasZeroKda,
   isRemakeMeta,
   MILD_BAD_GAME_SCORE,
   worseBadLevel,
@@ -174,7 +175,7 @@ function archivedGameTags(
   gameParticipants: ArchivedParticipant[],
 ): string[] {
   const tags = stripComputedTags(parseTagList(storedTags));
-  const remake = isRemakeMeta(durationSeconds);
+  const remake = isRemakeMeta(durationSeconds, hasZeroKda(gameParticipants));
   if (remake && !tags.includes('重开')) tags.unshift('重开');
 
   // MVP/SVP 按每队评分最高者重新推断（胜方 MVP、负方 SVP）

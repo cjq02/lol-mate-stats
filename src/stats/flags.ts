@@ -14,6 +14,12 @@ export { BAD_GAME_SCORE, MILD_BAD_GAME_SCORE, SEVERE_BAD_GAME_SCORE };
 
 const BAD_LEVEL_RANK: Record<BadLevel, number> = { mild: 1, bad: 2, severe: 3 };
 
+/**
+ * 重开时长上限 3 分钟。官方 /remake 窗口是 0:55–2:25，投票最多再给 30 秒，
+ * 所以最晚约 2:55 结束；取 180 秒能覆盖完整窗口，又不会把 3–5 分钟的正常局误判成重开。
+ */
+export const REMAKE_MAX_DURATION_SECONDS = 180;
+
 /** 把单场表现分换算成“坑”的程度；undefined 表示不算坑 */
 export function badLevelOfScore(score: number | undefined): BadLevel | undefined {
   if (score === undefined || !Number.isFinite(score)) return undefined;
@@ -61,17 +67,43 @@ function durationSeconds(game: RawGame): number {
   return raw > 100_000 ? Math.round(raw / 1000) : raw;
 }
 
-export function isRemakeMeta(duration: number): boolean {
-  return duration > 0 && duration <= 300;
+interface KdaFields {
+  kills?: unknown;
+  deaths?: unknown;
+  assists?: unknown;
 }
 
-/** 官方没有直接的重开标记，用 early surrender 字段或极短时长推断 */
+function isZeroKdaValue(value: unknown): boolean {
+  return value !== undefined && value !== null && value !== '' && toNumber(value) === 0;
+}
+
+/** 任意一名玩家 KDA 全是 0（典型是掉线没进游戏的人） */
+export function hasZeroKda(rows: ReadonlyArray<KdaFields>): boolean {
+  return rows.some(
+    (row) =>
+      isZeroKdaValue(row.kills) && isZeroKdaValue(row.deaths) && isZeroKdaValue(row.assists),
+  );
+}
+
+export function isRemakeMeta(duration: number, zeroKda: boolean): boolean {
+  return duration > 0 && duration <= REMAKE_MAX_DURATION_SECONDS && zeroKda;
+}
+
+/**
+ * 重开判定：必须有玩家 KDA 全为 0，且对局在 3 分钟内结束；
+ * 满足这两个前提后，再用 early surrender 字段或极短时长确认。
+ */
 export function isRemakeGame(game: RawGame): boolean {
+  const duration = durationSeconds(game);
+  if (duration > REMAKE_MAX_DURATION_SECONDS) return false;
+  if (!hasZeroKda((game.participants ?? []).map((participant) => participant.stats ?? {}))) {
+    return false;
+  }
   for (const participant of game.participants ?? []) {
     const flag = participant.stats?.gameEndedInEarlySurrender;
     if (flag === true || flag === 1) return true;
   }
-  return isRemakeMeta(durationSeconds(game));
+  return isRemakeMeta(duration, true);
 }
 
 /**
