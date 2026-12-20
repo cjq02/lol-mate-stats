@@ -91,11 +91,16 @@ ss -lntp | grep 13306                                   # LISTEN 127.0.0.1:13306
 
 Windows 可以直接访问 WSL 里监听的 `127.0.0.1` 端口，所以面板照常跑在 Windows 上。
 
-想让隧道在登录 Windows 后就自动起来（不用先打开 WSL 终端），建一个「登录时运行」的计划任务：
+想让隧道在登录 Windows 后就自动起来（不用先打开 WSL 终端），注册一个「登录时运行」的计划任务。**必须用常驻命令托住 WSL**：`-- true` 会立刻退出，WSL 随之关闭，systemd 用户单元里的隧道也会跟着停，hostbook 就会看到 13306 时通时不通。
 
 ```powershell
-schtasks /create /tn "lol-mate-wsl" /sc onlogon /rl highest /tr "wsl.exe -d Ubuntu-24.04 -u <你的WSL用户名> -- true"
+$action = New-ScheduledTaskAction -Execute 'wscript.exe' -Argument '//B //Nologo "D:\me\git\hostbook\scripts\run-hidden.vbs" wsl.exe -d Ubuntu-24.04 -u <你的WSL用户名> -- sleep infinity'
+$trigger = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
+Register-ScheduledTask -TaskName 'lol-mate-wsl' -Action $action -Trigger $trigger -Force
+Start-ScheduledTask -TaskName 'lol-mate-wsl'
 ```
+
+`wscript` + `run-hidden.vbs` 让 WSL 在隐藏控制台里常驻，不会弹可见窗口。`schtasks /create ... /sc onlogon` 在本机非管理员会话下会被拒绝，所以用 `Register-ScheduledTask`，不需要提权。如果任务已注册过，只执行最后一行 `Start-ScheduledTask` 即可。
 
 ### 方式 B：Windows 原生（不装 WSL）
 
