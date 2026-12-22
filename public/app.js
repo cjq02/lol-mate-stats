@@ -7131,9 +7131,10 @@ function renderChampionRanking(champions, mode = state.championRankingMode) {
         firstGameAt > 0
           ? Math.max(1, Math.ceil((Date.now() - firstGameAt) / CHAMPION_SAMPLE_DAY_MS))
           : 0;
-      const overallSpan = overallDays ? `（近 ${overallDays} 天）` : '';
+      const overallSpanText = overallDays ? `（近 ${overallDays} 天）` : '';
+      const overallSpan = overallDays ? `（近 <b>${overallDays}</b> 天）` : '';
       const overallTitle = overall
-        ? `所有玩家 ${Number(overall.games) || 0} 场${overallSpan}`
+        ? `所有玩家 ${Number(overall.games) || 0} 场${overallSpanText}`
         : '暂无所有玩家数据';
       const overallGames = overall ? num(overall.games, 0) : '-';
       const overallWin = overall ? winRatePct(overall.winRate) : '-';
