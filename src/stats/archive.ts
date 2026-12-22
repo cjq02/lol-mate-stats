@@ -1372,6 +1372,8 @@ export interface ChampionOverallRecord {
   avgRank: number;
   /** 该英雄的全体场次 / 当前模式全体场次 */
   pickRate: number;
+  /** 样本里最早一场对局的时间（毫秒），用于展示「近 N 天」 */
+  firstGameAt: number;
 }
 
 const CHAMPION_OVERALL_CACHE_TTL_MS = 5 * 60_000;
@@ -1434,10 +1436,11 @@ export async function getChampionOverallScores(
               COUNT(*) AS games,
               COALESCE(SUM(r.win = 1), 0) AS wins,
               AVG(r.score) AS avg_score,
-              AVG(r.game_rank) AS avg_rank
+              AVG(r.game_rank) AS avg_rank,
+              MIN(r.game_creation) AS first_game_at
        FROM (
          SELECT p.game_id, p.champion_id, p.champion_name, p.score, p.win, p.puuid,
-                p.\`position\`, m.queue_id, m.game_mode,
+                p.\`position\`, m.queue_id, m.game_mode, m.game_creation,
                 p.game_rank AS game_rank${
                   appearance.rankColumn ? `,\n                ${appearance.rankColumn}` : ''
                 }
@@ -1469,6 +1472,7 @@ export async function getChampionOverallScores(
         avgScore: Number(row.avg_score) || 0,
         avgRank: Number(row.avg_rank) || 0,
         pickRate: 0,
+        firstGameAt: Number(row.first_game_at) || 0,
       };
       result.set(championId, record);
       championOverallPartCache.set(
@@ -1645,10 +1649,11 @@ export async function getAllChampionOverallScores(
               COUNT(*) AS games,
               COALESCE(SUM(r.win = 1), 0) AS wins,
               AVG(r.score) AS avg_score,
-              AVG(r.game_rank) AS avg_rank
+              AVG(r.game_rank) AS avg_rank,
+              MIN(r.game_creation) AS first_game_at
        FROM (
          SELECT p.game_id, p.champion_id, p.champion_name, p.score, p.win, p.puuid,
-                p.\`position\`, m.queue_id, m.game_mode,
+                p.\`position\`, m.queue_id, m.game_mode, m.game_creation,
                 p.game_rank AS game_rank${
                   appearance.rankColumn ? `,\n                ${appearance.rankColumn}` : ''
                 }
@@ -1685,6 +1690,7 @@ export async function getAllChampionOverallScores(
           avgScore: Number(row.avg_score) || 0,
           avgRank: Number(row.avg_rank) || 0,
           pickRate: totalGames > 0 ? games / totalGames : 0,
+          firstGameAt: Number(row.first_game_at) || 0,
         } satisfies ChampionOverallRecord;
       })
       .filter((record): record is ChampionOverallRecord => record !== null)
@@ -1730,6 +1736,8 @@ export interface ChampionScoreSummary {
     avgRank: number;
     /** 该英雄的全体场次 / 当前模式全体场次 */
     pickRate: number;
+    /** 样本里最早一场对局的时间（毫秒），用于展示「近 N 天」 */
+    firstGameAt: number;
     /** 选中全体近 X 场时附带的全部历史数据，用于展示区间与全部的差值 */
     baseline?: {
       winRate: number;

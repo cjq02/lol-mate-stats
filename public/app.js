@@ -307,6 +307,9 @@ const CHAMPION_RANKING_DEFAULTS = Object.freeze({
 /** 全体「近 X 场 + 按英雄」时每个英雄的窗口按一局 10 人折算，和后端保持一致 */
 const OVERALL_APPEARANCE_DIVISOR = 10;
 
+/** 英雄榜样本跨度换算成天数用的毫秒数 */
+const CHAMPION_SAMPLE_DAY_MS = 86_400_000;
+
 function overallAppearanceRange(range) {
   return range > 0 ? Math.max(1, Math.round(range / OVERALL_APPEARANCE_DIVISOR)) : 0;
 }
@@ -7123,8 +7126,14 @@ function renderChampionRanking(champions, mode = state.championRankingMode) {
       const avg = Number(item.avgScore) || 0;
       const prof = Number(item.proficiency) || 0;
       const overall = item.overall ?? null;
+      const firstGameAt = Number(overall?.firstGameAt) || 0;
+      const overallDays =
+        firstGameAt > 0
+          ? Math.max(1, Math.ceil((Date.now() - firstGameAt) / CHAMPION_SAMPLE_DAY_MS))
+          : 0;
+      const overallSpan = overallDays ? `（近 ${overallDays} 天）` : '';
       const overallTitle = overall
-        ? `所有玩家 ${Number(overall.games) || 0} 场`
+        ? `所有玩家 ${Number(overall.games) || 0} 场${overallSpan}`
         : '暂无所有玩家数据';
       const overallGames = overall ? num(overall.games, 0) : '-';
       const overallWin = overall ? winRatePct(overall.winRate) : '-';
@@ -7247,7 +7256,7 @@ function renderChampionRanking(champions, mode = state.championRankingMode) {
                 ? `<span class="champion-rank-self" title="综合熟练度：场次经验 + 胜率、均分、最高分 × 样本置信度">我 <b>${myGames}</b> 场（<b class="champion-rank-win">${myWins}</b>胜<b class="champion-rank-loss">${myLosses}</b>负） · 熟练度 <b style="color:${profColor}">${myProf}</b></span>`
                 : '<span class="champion-rank-self champion-rank-not-played">我还没玩过</span>'
             }
-            <span>全体 <b>${overallGames}</b> 场</span>
+            <span>全体 <b>${overallGames}</b> 场${overallSpan}</span>
           </small>
         </span>
         <span class="champion-rank-stat">

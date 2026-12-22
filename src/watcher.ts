@@ -1322,6 +1322,7 @@ export class LiveSource implements DataSource {
           avgScore: record.avgScore,
           avgRank: record.avgRank,
           pickRate: totalGames > 0 ? record.games / totalGames : 0,
+          firstGameAt: record.firstGameAt,
           ...this.championOverallBaseline(
             overallBase?.get(champion.championId),
             overallBaseTotal,
@@ -1375,6 +1376,7 @@ export class LiveSource implements DataSource {
           avgScore: record.avgScore,
           avgRank: record.avgRank,
           pickRate: record.pickRate,
+          firstGameAt: record.firstGameAt,
           ...this.championOverallBaseline(overallBaseById.get(record.championId)),
         },
       };
