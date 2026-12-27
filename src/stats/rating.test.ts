@@ -1704,6 +1704,37 @@ test('选人阶段 AI 提示词包含替补席、开黑和模式限制', () => {
   assert.ok(text.includes('平均排名 5.8'), text);
   assert.ok(text.includes('全部历史 48% / 评分 47.2 / 排名 6.1'), text);
   assert.ok(text.includes('替补'), text);
+  assert.ok(text.includes('【当前英雄】'), '大乱斗提示词要把当前英雄和替补席分开');
+  assert.ok(text.includes('【替补席】'), '大乱斗提示词要单独列出替补席');
+  assert.ok(
+    text.includes('【我方阵容构成】') && text.includes('按英雄定位估算'),
+    '选人提示词要带上按定位统计的阵容构成',
+  );
+  assert.ok(
+    text.includes('官方分类 战士、坦克'),
+    '当前英雄要带上官方分类，避免模型把战士猜成长手',
+  );
+  assert.ok(
+    text.includes('官方分类 法师、刺客'),
+    '替补英雄也要带上自己的官方分类和定位',
+  );
+  assert.ok(
+    text.includes('评分权重 KDA'),
+    '当前英雄和替补都要带上各自的评分权重',
+  );
+  assert.ok(
+    text.includes('不能拿当前英雄的权重套在替补上') &&
+      text.includes('坦克的承伤权重最高'),
+    '提示词要要求替补按自身定位计分，不能错误套用当前英雄权重',
+  );
+  assert.ok(
+    text.includes('不要自行猜测近战 / 远程人数'),
+    '阵容判断必须依据提供的定位与阵容构成',
+  );
+  assert.ok(
+    text.includes('大乱斗没有锁定英雄的操作'),
+    '大乱斗没有锁定操作，提示词要禁止建议锁定',
+  );
   assert.ok(text.includes('开黑 2 人'), text);
   assert.ok(text.includes('领先时投降'), text);
   assert.ok(text.includes('【避坑提醒】'), text);

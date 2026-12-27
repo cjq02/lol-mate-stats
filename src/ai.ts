@@ -12,6 +12,7 @@ import type {
 import {
   championRole,
   championRoleProfile,
+  type ChampionClass,
   type ChampionRole,
   type ChampionRoleProfile,
 } from './stats/champion-roles.js';
@@ -503,6 +504,29 @@ function scoreWeightText(profile: ChampionRoleProfile): string {
   ].join(' / ');
 }
 
+const CHAMPION_CLASS_NAMES: Record<ChampionClass, string> = {
+  mage: '法师',
+  marksman: '射手',
+  assassin: '刺客',
+  fighter: '战士',
+  tank: '坦克',
+  support: '辅助',
+};
+
+/** 英雄定位：官方分类 + 评分类型，避免模型把战士猜成长手或套错定位 */
+function championProfileText(championId: number): string {
+  const profile = championRoleProfile(championId);
+  const classes = (profile.classes ?? []).map((item) => CHAMPION_CLASS_NAMES[item] ?? item);
+  const classPart = classes.length ? `官方分类 ${classes.join('、')}；` : '';
+  return `${classPart}评分类型 ${roleText(profile)}`;
+}
+
+/** 单个英雄的定位和评分权重，供选人阶段比较当前英雄与替补席 */
+function championScoringText(championId: number): string {
+  const profile = championRoleProfile(championId);
+  return `${championProfileText(championId)}；评分权重 ${scoreWeightText(profile)}`;
+}
+
 function liveValue(
   player: PlayerReport | undefined,
   pick: (row: PlayerReport) => number | undefined,
@@ -720,34 +744,49 @@ export function buildChampSelectAnalysisMessages(
         row.surrenderRisk && row.surrenderRisk.aheadSurrenders >= 2
           ? `；⚠ 近期 ${row.surrenderRisk.aheadSurrenders} 场领先时投降、${row.surrenderRisk.lossStreak} 连败`
           : '';
+      const profile = row.championId ? `；${championProfileText(row.championId)}` : '';
       return `- ${label}（${row.championName ?? '未选英雄'} / ${lane(
         row.position,
-      )}）：${recent}；常用英雄 ${topChampionsText(row, 3)}${tags}${premade}${surrender}${rankText(row)}`;
+      )}${profile}）：${recent}；常用英雄 ${topChampionsText(row, 3)}${tags}${premade}${surrender}${rankText(row)}`;
     })
     .join('\n');
 
-  const aramText = (snapshot.aramChampions ?? [])
-    .map((champion) => {
-      const roleTags = [champion.isCurrent ? '当前' : '替补', champion.isPriority ? '优先' : '']
+  const aramChampions = snapshot.aramChampions ?? [];
+  const aramOptionText = (champion: (typeof aramChampions)[number]): string => {
+    const tags = [champion.isPriority ? '优先' : ''].filter(Boolean).join('、');
+    const baseline = champion.globalBaseline;
+    const trend = baseline
+      ? `，全部历史 ${pct(baseline.winRate)} / 评分 ${fix(baseline.avgScore, 1)} / 排名 ${fix(
+          baseline.avgRank,
+          1,
+        )}`
+      : '';
+    return `- ${champion.championName}${tags ? `（${tags}）` : ''}；${championScoringText(
+      champion.championId,
+    )}；我的 ${fix(champion.games)} 场 ${pct(champion.winRate)}，均分 ${fix(
+      champion.avgScore,
+      1,
+    )}；${
+      champion.globalRange ? `整体近 ${champion.globalRange} 次出场` : '本地存档'
+    } ${fix(champion.globalGames)} 场 胜率 ${pct(champion.globalWinRate)}、评分 ${fix(
+      champion.globalAvgScore,
+      1,
+    )}、平均排名 ${fix(champion.globalAvgRank, 1)}${trend}`;
+  };
+  const currentAram = aramChampions.filter((champion) => champion.isCurrent);
+  const benchAram = aramChampions.filter((champion) => !champion.isCurrent);
+  const aramText = aramChampions.length
+    ? [
+        currentAram.length
+          ? `【当前英雄】\n${currentAram.map(aramOptionText).join('\n')}`
+          : '',
+        `【替补席】\n${
+          benchAram.length ? benchAram.map(aramOptionText).join('\n') : '无替补'
+        }`,
+      ]
         .filter(Boolean)
-        .join('、');
-      const baseline = champion.globalBaseline;
-      const trend = baseline
-        ? `，全部历史 ${pct(baseline.winRate)} / 评分 ${fix(baseline.avgScore, 1)} / 排名 ${fix(
-            baseline.avgRank,
-            1,
-          )}`
-        : '';
-      return `- ${champion.championName}（${roleTags}）：我的 ${fix(champion.games)} 场 ${pct(
-        champion.winRate,
-      )}，均分 ${fix(champion.avgScore, 1)}；${
-        champion.globalRange ? `整体近 ${champion.globalRange} 次出场` : '本地存档'
-      } ${fix(champion.globalGames)} 场 胜率 ${pct(champion.globalWinRate)}、评分 ${fix(
-        champion.globalAvgScore,
-        1,
-      )}、平均排名 ${fix(champion.globalAvgRank, 1)}${trend}`;
-    })
-    .join('\n');
+        .join('\n')
+    : '';
 
   const modeText = snapshot.gameMode ? `（${snapshot.gameMode}）` : '';
   const user = [
@@ -759,6 +798,7 @@ export function buildChampSelectAnalysisMessages(
     recentText(self),
     `【我的常用英雄】${topChampionsText(self)}`,
     `【我方阵容】\n${teamText || '- 暂无队友数据'}`,
+    `【我方阵容构成】${teamCompositionText(allies)}`,
     snapshot.surrenderWarning
       ? `【避坑提醒】${snapshot.surrenderWarning.title}：${snapshot.surrenderWarning.detail}`
       : '',
@@ -772,7 +812,12 @@ export function buildChampSelectAnalysisMessages(
   const system = [
     '你是一名严谨、务实的英雄联盟选人阶段教练，擅长根据我方阵容、我的英雄池和近期战绩给出选人、符文、召唤师技能、出装与开局建议。',
     '现在是选人阶段：敌方英雄和敌方阵容未知，不要编造敌方选择、对线对手或具体战斗过程。',
-    '这局的目标是：选出适合阵容、能赢下来、并且能让我打出高赛后评分的英雄；如果当前英雄已经合适，明确建议保留，不要为了换而换。',
+    '这局的目标是：选出适合阵容、能赢下来、并且能让我打出高赛后评分的英雄。是否保留当前英雄要和替补席逐项比较：既看阵容缺口，也看我玩这个英雄的场次 / 胜率 / 均分、该英雄全体强度和评分权重；不要为了换而换，也不要在当前英雄个人表现明显更差时硬留。',
+    '评分权重按最终使用的英雄定位计算，换英雄后权重会一起变化。评估替补时必须用该替补自己的定位和评分权重，不能拿当前英雄的权重套在替补上；例如坦克的承伤权重最高，不能用“坦克承伤评分难拉高”作为不换的理由。',
+    '【我方阵容】已经给出每个英雄的定位和【我方阵容构成】统计；判断前排 / 输出时直接依据这些数据，不要自行猜测近战 / 远程人数，也不要把战士算成长手。',
+    '【当前英雄】和【替补席】是两个不同列表：当前英雄不在替补席里；保留指保留当前英雄，换人只能从替补席里选。',
+    '大乱斗没有锁定英雄的操作，不要建议“锁定”；请写“保留当前英雄”或“换上替补某某”。',
+    '当前英雄个人样本很少（1-2 场）或均分明显偏低时，必须明确提示样本小和风险，并认真对比替补席里个人数据或全体数据更好的选项，不要只用“补前排”一句带过。',
     '如果当前英雄明显不适合我方阵容，直接指出缺什么，并给出 2-3 个备选英雄及理由；备选优先从我的常用英雄里选，超出英雄池时明确说明是通用建议。',
     modeRuleText(snapshot.gameMode),
     '装备、符文和召唤师技能建议必须先核对当前模式可用性；大乱斗不要推荐禁用装备，也不要写回城、插眼、分带和争夺小龙/大龙。',
@@ -780,8 +825,8 @@ export function buildChampSelectAnalysisMessages(
     '不要建议秒选、抢位置、挂机或消极游戏；需要队友配合时给出礼貌、具体的沟通话术。',
     '我方阵容里出现「领先时投降」「连败」标记时，在选人结论或阵容判断里明确提醒我注意这类队友，建议把胜负寄托在自己身上、降低对他们的配合依赖；语气客观，说明只是近期数据推断。',
     '使用 Markdown 排版：每个部分用 `## 1. 小标题` 开头；部分内用 `-` 分点，重点用 `**加粗**`；每个部分先给一句结论，再用 2-5 条短要点展开。不要使用 Markdown 表格。固定输出 6 个部分：',
-    '1. 选人结论（留当前英雄还是换；大乱斗明确说留当前还是换替补；需要换时给出 2-3 个备选和理由）',
-    '2. 阵容判断（我方已选英雄的伤害类型、前排、控制、开团和保护，缺什么；敌方未知）',
+    '1. 选人结论（留当前英雄还是换；大乱斗明确说留当前还是换替补，并引用当前英雄与替补席的场次 / 均分 / 全体评分或定位权重做对比；需要换时给出 2-3 个备选和理由）',
+    '2. 阵容判断（基于提供的我方阵容构成说明伤害类型、前排、控制、开团和保护，缺什么；敌方未知）',
     '3. 我的评分目标（英雄类型权重；本局优先打 KDA / 参团 / 输出 / 承伤 / 治疗中的哪几项）',
     '4. 符文、召唤师技能与出装（给出具体选择；只列当前模式能买到且未被禁用的装备，说明核心装、鞋子和针对装；至少列出 5 件，并给对多 AD / 多 AP 两套分支）',
     '5. 开局计划（召唤师峡谷：一级团/对线或刷野路线、第一次回城、视野；大乱斗：出门装、第一波站位、清线和第一次死亡后的换装节点）',
