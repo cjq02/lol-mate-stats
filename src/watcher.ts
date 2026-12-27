@@ -1616,7 +1616,12 @@ export class LiveSource implements DataSource {
         return;
       }
 
-      if (this.busy) return;
+      if (this.busy) {
+        // 队友战绩还在加载时也要继续刷新可选英雄，
+        // 否则大乱斗选人阶段要等十几秒收集结束才显示可选英雄面板。
+        void this.refreshAramChampions(api, session);
+        return;
+      }
 
       const membersKey = session.myTeam
         .map((member) => member.summonerId)
