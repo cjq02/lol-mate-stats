@@ -1740,6 +1740,26 @@ test('选人阶段 AI 提示词包含替补席、开黑和模式限制', () => {
   assert.ok(text.includes('【避坑提醒】'), text);
   assert.ok(text.includes('注意这类队友'), text);
   assert.ok(text.includes('守护天使'), text);
+  assert.ok(text.includes('1400 金币'), '大乱斗提示词要说明开局 3 级、1400 金币');
+  assert.ok(
+    text.includes('守护者号角') &&
+      text.includes('守护者战锤') &&
+      text.includes('守护者之刃') &&
+      text.includes('守护者法球'),
+    '大乱斗提示词要列出专属守护者出门装',
+  );
+  assert.ok(
+    text.includes('不要照搬召唤师峡谷的“多兰盾/多兰刃 + 红药”模板'),
+    '大乱斗出门装不能照搬召唤师峡谷的多兰模板',
+  );
+  assert.ok(
+    text.includes('大乱斗必须写出用满 1400 金币的出门装清单'),
+    '大乱斗出装要求要明确给出用满 1400 金币的出门装清单',
+  );
+  assert.ok(
+    text.includes('日炎圣盾'),
+    '提示词要求使用客户端当前版本的装备全名',
+  );
   assert.ok(text.includes('6 个部分'), text);
 
   const srText = buildChampSelectAnalysisMessages({
@@ -1753,6 +1773,7 @@ test('选人阶段 AI 提示词包含替补席、开黑和模式限制', () => {
   assert.ok(srText.includes('选人结论'), srText);
   assert.ok(!srText.includes('大乱斗可选英雄'), srText);
   assert.ok(!srText.includes('商店禁用装备'), srText);
+  assert.ok(!srText.includes('守护者战锤'), '非大乱斗模式不要带大乱斗出门装规则');
 });
 
 test('赛后 AI 复盘同样校验大乱斗禁用装备', () => {
