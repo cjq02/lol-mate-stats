@@ -24,6 +24,7 @@ export interface GameflowPhaseResponse {
 export class LcuApi {
   readonly http: LcuHttp;
   private championMapPromise?: Promise<Map<number, ChampionSummary>>;
+  private championMapValue?: Map<number, ChampionSummary>;
   private itemPricePromise?: Promise<Map<number, number>>;
 
   constructor(readonly conn: LcuConnection) {
@@ -176,6 +177,11 @@ export class LcuApi {
     return this.championMapPromise;
   }
 
+  /** 已经加载好的英雄名表；还没加载完时返回 undefined，供界面先占位用 */
+  peekChampionMap(): Map<number, ChampionSummary> | undefined {
+    return this.championMapValue;
+  }
+
   private async loadChampionMap(): Promise<Map<number, ChampionSummary>> {
     const list = await this.http.get<ChampionSummary[]>(
       '/lol-game-data/assets/v1/champion-summary.json',
@@ -187,6 +193,7 @@ export class LcuApi {
         map.set(champion.id, champion);
       }
     }
+    this.championMapValue = map;
     return map;
   }
 

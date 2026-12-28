@@ -17,6 +17,7 @@ import { AFK_IDLE_VETO_SECONDS, AFK_STATIONARY_SECONDS, AFK_SCORE_CAP, AFK_TOTAL
 import { currentQueueGroup, gameQueueGroup, modeFromQueue, queueGroupName, queueName } from './constants.js';
 import { endOfGameToRawGame } from './eog.js';
 import { matchesGameContext, mergeIncrementalGames } from './collector.js';
+import { buildAramChampionPlaceholders } from '../watcher.js';
 import {
   attachTypeChampions,
   buildChampionRadar,
@@ -29,6 +30,7 @@ import {
 import { championProficiency } from './proficiency.js';
 import {
   CHAMPION_RANGE_SCOPES,
+  CHAMPION_RECENT_APPEARANCES,
   DEFAULT_OVERALL_RANGE_SCOPE,
   DEFAULT_PLAYER_RANGE_SCOPE,
   overallAppearanceRange,
@@ -1774,6 +1776,23 @@ test('选人阶段 AI 提示词包含替补席、开黑和模式限制', () => {
   assert.ok(!srText.includes('大乱斗可选英雄'), srText);
   assert.ok(!srText.includes('商店禁用装备'), srText);
   assert.ok(!srText.includes('守护者战锤'), '非大乱斗模式不要带大乱斗出门装规则');
+});
+
+test('大乱斗可选英雄先输出占位项，不等战绩统计', () => {
+  const list = buildAramChampionPlaceholders(
+    [266, 201, 115],
+    266,
+    new Set([201]),
+    new Map([[266, { name: '暗裔剑魔' }]]),
+  );
+  assert.equal(list.length, 3, '当前英雄和替补席都要先列出来');
+  assert.equal(list[0].championName, '暗裔剑魔', '有缓存的英雄名直接使用');
+  assert.equal(list[0].isCurrent, true);
+  assert.equal(list[0].loading, true, '统计还没读完时要标记 loading');
+  assert.equal(list[1].championName, '英雄 201', '没有缓存名字时用占位名');
+  assert.equal(list[1].isPriority, true, '优先标记要保留');
+  assert.equal(list[0].globalRange, CHAMPION_RECENT_APPEARANCES);
+  assert.equal(list[0].games, 0, '占位项不要伪造个人场次');
 });
 
 test('赛后 AI 复盘同样校验大乱斗禁用装备', () => {

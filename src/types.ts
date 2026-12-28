@@ -42,6 +42,8 @@ export interface AramChampionOption {
   isCurrent: boolean;
   /** 替补席是否标记为优先 */
   isPriority?: boolean;
+  /** 统计数据还在读取中：先展示英雄列表，拿到数据后再替换 */
+  loading?: boolean;
   /** 我的场次 / 胜率 / 均分（来自长期存档） */
   games: number;
   wins: number;
@@ -100,6 +102,8 @@ export interface ChampSelectSession {
   localPlayerCellId: number;
   myTeam: ChampSelectMember[];
   theirTeam?: ChampSelectMember[];
+  /** 部分客户端版本会在选人会话里带队列 ID */
+  queueId?: number;
   /** 大乱斗替补席是否可用 */
   benchEnabled?: boolean;
   /** 大乱斗替补席上的可选英雄 */

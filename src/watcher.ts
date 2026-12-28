@@ -136,6 +136,34 @@ export function isNewFinishedGame(
   return recent;
 }
 
+/**
+ * 大乱斗选人时先把当前英雄和替补席推给前端，不用等队友战绩或数据库统计读完。
+ * 有已缓存的英雄名就直接用，没有时先显示占位名，等统计完成后再替换。
+ */
+export function buildAramChampionPlaceholders(
+  ids: number[],
+  currentId: number,
+  priority: Set<number>,
+  championNames?: Map<number, { name?: string }>,
+): AramChampionOption[] {
+  return ids.map((championId) => ({
+    championId,
+    championName: championNames?.get(championId)?.name ?? `英雄 ${championId}`,
+    isCurrent: championId === currentId,
+    isPriority: priority.has(championId) || undefined,
+    loading: true,
+    games: 0,
+    wins: 0,
+    winRate: 0,
+    avgScore: 0,
+    globalGames: 0,
+    globalWinRate: 0,
+    globalRange: CHAMPION_RECENT_APPEARANCES,
+    globalAvgScore: 0,
+    globalAvgRank: 0,
+  }));
+}
+
 export function phaseMessage(phase: string): string {
   switch (phase) {
     case 'ChampSelect':
@@ -249,6 +277,8 @@ export class LiveSource implements DataSource {
   /** 大乱斗可选英雄的缓存键，避免每轮 tick 都查数据库 */
   private aramOptionsKey = '';
   private aramRefreshInFlight = false;
+  private aramRequestToken = 0;
+  private aramRetryTimer?: NodeJS.Timeout;
   /** 对局中实时时间线：当前会话和本人每分钟级的采样 */
   private liveTimelineSession = '';
   private liveTimelineSamples: LiveTimelineSample[] = [];
@@ -1539,6 +1569,7 @@ export class LiveSource implements DataSource {
     this.stopped = true;
     if (this.pollTimer) clearInterval(this.pollTimer);
     if (this.eventTimer) clearTimeout(this.eventTimer);
+    this.clearAramRetry();
     this.eventStream?.close();
     this.eventStream = undefined;
     const collectors = [...this.collectors.values()];
@@ -1651,6 +1682,8 @@ export class LiveSource implements DataSource {
   private resetForPhase(phase: string): void {
     const changed = this.snapshot.phase !== phase || this.snapshot.inChampSelect;
     this.lastMembersKey = '';
+    this.aramRequestToken += 1;
+    this.clearAramRetry();
     this.patch(
       {
         phase,
@@ -2059,9 +2092,31 @@ export class LiveSource implements DataSource {
     }
   }
 
+  private clearAramRetry(): void {
+    if (this.aramRetryTimer) {
+      clearTimeout(this.aramRetryTimer);
+      this.aramRetryTimer = undefined;
+    }
+  }
+
+  /** 刚进入选人阶段时队列信息偶尔还没就绪，短延迟后再试，不要等下一轮 tick 被收集阻塞 */
+  private scheduleAramRetry(api: LcuApi): void {
+    if (this.stopped || this.aramRetryTimer) return;
+    this.aramRetryTimer = setTimeout(() => {
+      this.aramRetryTimer = undefined;
+      if (this.stopped || !this.snapshot.inChampSelect) return;
+      void (async () => {
+        const session = await api.getChampSelectSession().catch(() => null);
+        if (session?.myTeam?.length) void this.refreshAramChampions(api, session);
+      })();
+    }, 800);
+    this.aramRetryTimer.unref?.();
+  }
+
   /**
    * 大乱斗选人阶段：列出当前英雄 + 替补席英雄，并补上
    * “本地存档整体胜率”和“我的胜率 / 场次”。
+   * 先立即推送占位列表，统计放到后台读，不能等队友战绩加载完才显示。
    */
   private async refreshAramChampions(
     api: LcuApi,
@@ -2069,21 +2124,35 @@ export class LiveSource implements DataSource {
     context?: GameContext,
   ): Promise<void> {
     if (this.aramRefreshInFlight) return;
-    const mode = context?.mode ?? this.snapshot.gameMode;
-    if (mode !== 'ARAM' || !this.snapshot.inChampSelect) {
-      if (this.snapshot.aramChampions) this.patch({ aramChampions: undefined });
-      this.aramOptionsKey = '';
-      return;
-    }
-
-    const localMember = session.myTeam?.find(
-      (member) => member.cellId === session.localPlayerCellId,
-    );
-    const currentId = toNumber(localMember?.championId) || toNumber(localMember?.championPickIntent);
     const bench = Array.isArray(session.benchChampions) ? session.benchChampions : [];
     const benchIds = bench
       .map((entry) => toNumber(entry.championId))
       .filter((id) => id > 0);
+    const localMember = session.myTeam?.find(
+      (member) => member.cellId === session.localPlayerCellId,
+    );
+    const currentId = toNumber(localMember?.championId) || toNumber(localMember?.championPickIntent);
+
+    let mode = context?.mode ?? this.snapshot.gameMode;
+    if (!mode) {
+      const sessionQueueId = toNumber(session.queueId) || undefined;
+      if (sessionQueueId) mode = modeFromQueue(sessionQueueId);
+      // 大乱斗选人刚开始时队列信息可能还没写进 gameflow，但替补席已经就绪
+      if (!mode && (session.benchEnabled || benchIds.length)) mode = 'ARAM';
+    }
+    if (!mode && this.snapshot.inChampSelect) {
+      this.scheduleAramRetry(api);
+      return;
+    }
+    if (mode !== 'ARAM' || !this.snapshot.inChampSelect) {
+      if (this.snapshot.aramChampions) this.patch({ aramChampions: undefined });
+      this.aramOptionsKey = '';
+      this.clearAramRetry();
+      return;
+    }
+    this.clearAramRetry();
+    if (this.snapshot.gameMode !== 'ARAM') this.patch({ gameMode: 'ARAM' }, false);
+
     const ids = [...new Set([currentId, ...benchIds].filter((id) => id > 0))];
     if (!ids.length) {
       if (this.snapshot.aramChampions) this.patch({ aramChampions: undefined });
@@ -2095,21 +2164,37 @@ export class LiveSource implements DataSource {
       .join(',')}`;
     if (key === this.aramOptionsKey && this.snapshot.aramChampions?.length) return;
 
+    const priority = new Set(
+      bench
+        .filter((entry) => entry.isPriority)
+        .map((entry) => toNumber(entry.championId)),
+    );
     this.aramRefreshInFlight = true;
+    const token = ++this.aramRequestToken;
     try {
+      // 先立即显示当前英雄和替补席，不等数据库统计
+      this.patch({
+        aramChampions: buildAramChampionPlaceholders(
+          ids,
+          currentId,
+          priority,
+          api.peekChampionMap(),
+        ),
+      });
+
+      const championMapPromise = api
+        .getChampionMap()
+        .catch(() => new Map<number, ChampionSummary>());
       const [mine, overall, championMap] = await Promise.all([
         localMember?.puuid
           ? getChampionModeRecords(ids, 'ARAM', localMember.puuid)
           : Promise.resolve(new Map<number, ChampionModeRecord>()),
         getChampionOverallWindow(ids, 'ARAM', CHAMPION_RECENT_APPEARANCES),
-        api.getChampionMap().catch(() => new Map()),
+        championMapPromise,
       ]);
+      // 选人阶段结束或已经换了英雄时，丢弃这次旧结果
+      if (token !== this.aramRequestToken || !this.snapshot.inChampSelect) return;
 
-      const priority = new Set(
-        bench
-          .filter((entry) => entry.isPriority)
-          .map((entry) => toNumber(entry.championId)),
-      );
       const options: AramChampionOption[] = ids.map((championId) => {
         const personal = mine.get(championId);
         const global = overall.get(championId);
@@ -2151,7 +2236,8 @@ export class LiveSource implements DataSource {
       this.patch({ aramChampions: options });
       logTag('match', `大乱斗可选英雄已更新：${options.length} 个`);
     } catch {
-      // 读取失败时保留上一份数据，下次 tick 重试
+      // 读取失败时保留占位数据，稍后重试
+      this.scheduleAramRetry(api);
     } finally {
       this.aramRefreshInFlight = false;
     }

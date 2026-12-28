@@ -1648,20 +1648,24 @@ function renderAramChampions(snapshot) {
     return;
   }
 
+  const anyLoading = options.some((option) => option.loading);
   const overallWindow = options.reduce(
     (max, option) => Math.max(max, Number(option.globalRange) || 0),
     0,
   );
-  els.aramHint.textContent = `当前英雄 + 替补席 ${options.length} 个 · 整体取每个英雄${
-    overallWindow > 0 ? `近 ${overallWindow} 次出场` : '全部历史'
-  }，↑↓ 为对比全部历史的涨跌 · 点击查看战绩`;
+  els.aramHint.textContent = anyLoading
+    ? `当前英雄 + 替补席 ${options.length} 个 · 正在读取整体与个人数据…`
+    : `当前英雄 + 替补席 ${options.length} 个 · 整体取每个英雄${
+        overallWindow > 0 ? `近 ${overallWindow} 次出场` : '全部历史'
+      }，↑↓ 为对比全部历史的涨跌 · 点击查看战绩`;
   const nodes = options.map((option) => {
-    const hasMine = option.games > 0;
-    const hasGlobal = Number(option.globalGames) > 0;
-    const mine = hasMine ? winRatePct(option.winRate) : '未使用';
-    const overall = hasGlobal ? winRatePct(option.globalWinRate) : '-';
-    const overallAvg = hasGlobal ? num(option.globalAvgScore, 1) : '-';
-    const overallRank = hasGlobal ? num(option.globalAvgRank, 1) : '-';
+    const loading = Boolean(option.loading);
+    const hasMine = !loading && option.games > 0;
+    const hasGlobal = !loading && Number(option.globalGames) > 0;
+    const mine = loading ? '…' : hasMine ? winRatePct(option.winRate) : '未使用';
+    const overall = loading ? '…' : hasGlobal ? winRatePct(option.globalWinRate) : '-';
+    const overallAvg = loading ? '…' : hasGlobal ? num(option.globalAvgScore, 1) : '-';
+    const overallRank = loading ? '…' : hasGlobal ? num(option.globalAvgRank, 1) : '-';
     const avgScore = Number(option.avgScore) || 0;
     const showScore = hasMine && avgScore > 0;
     const baseline = option.globalBaseline ?? null;
@@ -1697,12 +1701,16 @@ function renderAramChampions(snapshot) {
       : '';
     const button = document.createElement('button');
     button.type = 'button';
-    button.className = `aram-champion${option.isCurrent ? ' current' : ''}`;
-    button.title = `${option.championName}：整体${windowText} 胜率 ${overall}${
-      hasGlobal ? `（${num(option.globalGames, 0)} 场）` : ''
-    }、评分 ${overallAvg}、排名 ${overallRank}${baselineText}；我的 胜率 ${mine}${
-      hasMine ? `（${option.games} 场）、评分 ${showScore ? num(avgScore, 1) : '-'}` : ''
+    button.className = `aram-champion${option.isCurrent ? ' current' : ''}${
+      loading ? ' loading' : ''
     }`;
+    button.title = loading
+      ? `${option.championName}：正在读取我的战绩与整体数据…`
+      : `${option.championName}：整体${windowText} 胜率 ${overall}${
+          hasGlobal ? `（${num(option.globalGames, 0)} 场）` : ''
+        }、评分 ${overallAvg}、排名 ${overallRank}${baselineText}；我的 胜率 ${mine}${
+          hasMine ? `（${option.games} 场）、评分 ${showScore ? num(avgScore, 1) : '-'}` : ''
+        }`;
     button.innerHTML = `
       <span class="aram-champ-icon">${champIconHtml(
         option.championId,
