@@ -231,7 +231,7 @@ export class LiveSource implements DataSource {
   private readonly options: Required<LiveSourceOptions>;
 
   private api?: LcuApi;
-  private readonly collectors = new Map<number, ReportCollector>();
+  private readonly collectors = new Map<string, ReportCollector>();
   private connection?: LcuConnection;
   private edgeUrl?: string;
   private eventStream?: { close(): void };
@@ -1589,8 +1589,11 @@ export class LiveSource implements DataSource {
     if (this.stopped || this.tickRunning) return;
     this.tickRunning = true;
     try {
-      const api = await this.ensureApi();
-      if (!api) return;
+      const api = await this.ensureApi(true);
+      if (!api) {
+        await this.tickWithoutClient();
+        return;
+      }
 
       let phase = 'None';
       try {
@@ -1804,12 +1807,14 @@ export class LiveSource implements DataSource {
    * 游戏进行中：从 Live Client Data API 读取本局 10 名玩家，
    * 再结合 LCU 的历史战绩给出同样的评分卡片。
    */
-  private async collectInGame(api: LcuApi): Promise<void> {
-    if (this.busy) return;
+  private async collectInGame(api?: LcuApi): Promise<boolean> {
+    if (this.busy) return true;
     const liveSessionId = this.snapshot.liveSessionId ?? randomUUID();
 
     const game = await fetchLiveGame();
     if (!game) {
+      // 没有客户端时无法确认对局是否还在加载/已经结束，交给调用方决定提示
+      if (!api) return false;
       // 还在加载界面时 2999 端口尚未就绪
       this.patch({
         phase: 'InProgress',
@@ -1820,7 +1825,7 @@ export class LiveSource implements DataSource {
         message: '游戏进行中，等待对局数据…',
         error: undefined,
       });
-      return;
+      return true;
     }
 
     const all = game.allPlayers ?? [];
@@ -1839,7 +1844,7 @@ export class LiveSource implements DataSource {
         collecting: false,
         message: '游戏进行中，等待对局数据…',
       });
-      return;
+      return true;
     }
 
     const queueId = game.gameData?.queue?.id ?? this.snapshot.queueId;
@@ -1852,7 +1857,7 @@ export class LiveSource implements DataSource {
     if (initialCollection) this.postGame = undefined;
     // 记录“这局之前的最新一局”，赛后用它识别刚结束的对局；
     // 放到后台执行，读不到时 10 秒后重试，不阻塞本局数据
-    if (!this.inGameSession || this.inGameSession.sessionId !== liveSessionId) {
+    if (api && (!this.inGameSession || this.inGameSession.sessionId !== liveSessionId)) {
       if (Date.now() >= this.inGameRecordAt) {
         this.inGameRecordAt = Date.now() + 10_000;
         void this.recordInGameSession(api, liveSessionId);
@@ -1889,14 +1894,23 @@ export class LiveSource implements DataSource {
 
     try {
       const collector = this.ensureCollector(api);
+      if (!api) {
+        const selfPuuid = await getSavedSelfPuuid();
+        collector.setSelfPuuid(selfPuuid);
+      }
       // 开黑分组在一局内不会变化，按对局会话缓存；拿不到时下个 tick 再试
       if (this.premadeSessionId !== liveSessionId) {
-        const flow = await api.getGameflowSession().catch(() => null);
-        if (flow?.gameData) {
-          this.premadeSizes = premadeSizesByPuuid([
-            flow.gameData.teamOne,
-            flow.gameData.teamTwo,
-          ]);
+        if (api) {
+          const flow = await api.getGameflowSession().catch(() => null);
+          if (flow?.gameData) {
+            this.premadeSizes = premadeSizesByPuuid([
+              flow.gameData.teamOne,
+              flow.gameData.teamTwo,
+            ]);
+            this.premadeSessionId = liveSessionId;
+          }
+        } else {
+          this.premadeSizes.clear();
           this.premadeSessionId = liveSessionId;
         }
       }
@@ -1961,6 +1975,7 @@ export class LiveSource implements DataSource {
     } finally {
       this.busy = false;
     }
+    return true;
   }
 
   private async collect(
@@ -2253,7 +2268,7 @@ export class LiveSource implements DataSource {
     );
     let changed = false;
     let championChanged = false;
-    const collector = this.collectors.get(this.options.recent);
+    const collector = this.collectors.get(String(this.options.recent));
     const players = this.snapshot.players.map((player) => {
       const member = bySummoner.get(player.summonerId);
       if (!member) return player;
@@ -2296,7 +2311,7 @@ export class LiveSource implements DataSource {
     };
   }
 
-  private async ensureApi(): Promise<LcuApi | undefined> {
+  private async ensureApi(silentMissing = false): Promise<LcuApi | undefined> {
     if (this.api) return this.api;
     if (Date.now() < this.nextDiscoveryAt) return undefined;
 
@@ -2325,20 +2340,41 @@ export class LiveSource implements DataSource {
       return api;
     } catch (error) {
       this.nextDiscoveryAt = Date.now() + 5_000;
+      // 对局中由 tick 统一兜底（可能还有实时接口可读），这里不覆盖当前快照
+      if (silentMissing || this.snapshot.inGame) return undefined;
       const message =
         error instanceof ClientNotFoundError
           ? '未检测到英雄联盟客户端，启动客户端后会自动连接'
           : `连接客户端失败：${error instanceof Error ? error.message : String(error)}`;
-      this.patch({
-        error: undefined,
-        message,
-        phase: 'None',
-        inChampSelect: false,
-        collecting: false,
-        players: [],
-      });
+      this.patchClientMissing(message);
       return undefined;
     }
+  }
+
+  /** 客户端不在，但游戏还在进行：继续用 Live Client Data API 显示本局数据 */
+  private async tickWithoutClient(): Promise<void> {
+    const live = await this.collectInGame(undefined);
+    if (live) return;
+    this.patchClientMissing('未检测到英雄联盟客户端，启动客户端后会自动连接');
+  }
+
+  private patchClientMissing(message: string): void {
+    this.patch({
+      error: undefined,
+      message,
+      phase: 'None',
+      inChampSelect: false,
+      inGame: false,
+      collecting: false,
+      players: [],
+      liveSessionId: undefined,
+      liveEvents: undefined,
+      liveTimeline: undefined,
+      gameTime: undefined,
+      queueId: undefined,
+      gameMode: undefined,
+      localPlayer: undefined,
+    });
   }
 
   /**
@@ -2641,12 +2677,13 @@ export class LiveSource implements DataSource {
     this.inGameRecordAt = 0;
   }
 
-  /** 按场次复用同一个 collector，让 24 小时缓存真正跨请求生效 */
-  private ensureCollector(api: LcuApi, recent = this.options.recent): ReportCollector {
-    const existing = this.collectors.get(recent);
+  /** 按场次复用同一个 collector，让 24 小时缓存真正跨请求生效；离线模式单独一份 */
+  private ensureCollector(api: LcuApi | undefined, recent = this.options.recent): ReportCollector {
+    const key = api ? String(recent) : `offline:${recent}`;
+    const existing = this.collectors.get(key);
     if (existing) return existing;
     const collector = new ReportCollector(api, { recent });
-    this.collectors.set(recent, collector);
+    this.collectors.set(key, collector);
     return collector;
   }
 

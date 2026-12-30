@@ -22,6 +22,7 @@ import { liveItemIds } from '../lcu/live.js';
 import { analyzeGame, computeMatchScores, matchBestTags } from './analyze.js';
 import {
   archiveGames,
+  findArchivedPlayerIdentity,
   getChampionOverallForCards,
   getPlayerBaselines,
   getPlayerChampionUsages,
@@ -135,13 +136,15 @@ export class ReportCollector {
   private readonly dirtySummonersByName = new Set<string>();
   private readonly dirtyRanks = new Set<string>();
   private championMapDirty = false;
+  /** 数据库缓存恢复完成的信号；客户端离线时先等它恢复再生成报告 */
+  private readonly cacheReady: Promise<void>;
 
   constructor(
-    private readonly api: LcuApi,
+    private readonly api: LcuApi | undefined,
     options: Partial<CollectorOptions> = {},
   ) {
     this.options = { ...DEFAULT_OPTIONS, ...options };
-    void this.restoreCache();
+    this.cacheReady = this.restoreCache();
   }
 
   clearCache(): void {
@@ -596,6 +599,10 @@ export class ReportCollector {
     if (!puuid) return false;
     if (this.selfPuuid) return puuid === this.selfPuuid;
     if (Date.now() < this.selfRetryAt) return false;
+    if (!this.api) {
+      this.selfRetryAt = Date.now() + 60_000;
+      return false;
+    }
     try {
       const summoner = await this.api.getCurrentSummoner();
       this.selfPuuid = summoner?.puuid;
@@ -809,6 +816,7 @@ export class ReportCollector {
     gameTime?: number,
   ): Promise<PlayerReport[]> {
     if (!players.length) return [];
+    if (!this.api) await this.cacheReady;
 
     const championMap = await this.getChampionMap();
     const gameMinutes = Math.max(0, toNumber(gameTime) / 60);
@@ -858,7 +866,7 @@ export class ReportCollector {
     context?: GameContext,
   ): Promise<PlayerReport> {
     if (player.isBot) return { ...base, loading: false, rating: null };
-    if (!base.summonerId || !base.puuid) return { ...base, loading: false };
+    if (!base.puuid || (this.api && !base.summonerId)) return { ...base, loading: false };
 
     const cacheKey = reportCacheKey(base.summonerId, context, this.options.recent);
     const self = await this.isSelf(base.puuid);
@@ -903,6 +911,52 @@ export class ReportCollector {
     }
 
     const summoner = summonerFromBase(base);
+
+    // 客户端已退出但实时接口还能读：历史战绩直接取本地存档，不依赖 LCU
+    if (!this.api) {
+      try {
+        const archived = await this.loadArchivedRecentGames(base.puuid, context, target);
+        if (!archived.length) {
+          return {
+            ...base,
+            loading: false,
+            rating: null,
+            labels: [],
+            error: '客户端未运行，本地存档暂无近期战绩',
+          };
+        }
+        const filtered = archived.slice(0, target);
+        const rank = await this.getRank(base.puuid);
+        const summary = summarize(filtered, { level: base.level });
+        const report: PlayerReport = {
+          ...base,
+          rank,
+          recent: summary,
+          games: filtered,
+          rating: summary.rating,
+          grade: summary.grade,
+          labels: summary.labels,
+          loading: false,
+          error: undefined,
+        };
+        if (base.summonerId) {
+          this.rememberReport(cacheKey, {
+            at: Date.now(),
+            latestGameId: filtered[0]?.gameId ?? 0,
+            report,
+          });
+        }
+        return report;
+      } catch (error) {
+        return {
+          ...base,
+          loading: false,
+          rating: null,
+          labels: [],
+          error: historyErrorMessage(error),
+        };
+      }
+    }
 
     try {
       const rank = await this.getRank(base.puuid);
@@ -1341,6 +1395,7 @@ export class ReportCollector {
   /** 尽量拿到当前登录账号的 puuid；选人阶段已有，对局中兜底问一次客户端 */
   private async resolveSelfPuuid(): Promise<string | undefined> {
     if (this.selfPuuid) return this.selfPuuid;
+    if (!this.api) return undefined;
     const summoner = await this.api.getCurrentSummoner().catch(() => null);
     this.selfPuuid = summoner?.puuid;
     return this.selfPuuid;
@@ -1456,7 +1511,7 @@ export class ReportCollector {
     context: GameContext | undefined,
     championMap: Map<number, ChampionSummary>,
   ): Promise<CachedReport | undefined> {
-    if (!summoner.puuid) return undefined;
+    if (!summoner.puuid || !this.api) return undefined;
 
     let list: RawGame[];
     try {
@@ -1567,6 +1622,7 @@ export class ReportCollector {
   ): Promise<SummonerInfo | null> {
     const cached = this.summonerCache.get(summonerId);
     if (!force && cached && Date.now() - cached.at < 24 * 60 * 60_000) return cached.info;
+    if (!this.api) return cached?.info ?? null;
 
     let info: SummonerInfo | null = null;
     try {
@@ -1583,12 +1639,43 @@ export class ReportCollector {
     if (!name) return null;
     const cached = this.summonerByNameCache.get(name);
     if (!force && cached && Date.now() - cached.at < 24 * 60 * 60_000) return cached.info;
+    if (!this.api) {
+      // 离线时先用历史存档按名字反查身份，再退回客户端缓存
+      const archived = await findArchivedPlayerIdentity(name);
+      if (archived) {
+        const tagIndex = name.lastIndexOf('#');
+        const info: SummonerInfo = {
+          summonerId: archived.summonerId,
+          puuid: archived.puuid,
+          displayName: archived.displayName,
+          gameName: tagIndex >= 0 ? name.slice(0, tagIndex) : name,
+          tagLine: tagIndex >= 0 ? name.slice(tagIndex + 1) : undefined,
+        };
+        this.rememberSummonerByName(name, { at: Date.now(), info });
+        return info;
+      }
+      return cached?.info ?? null;
+    }
 
     let info: SummonerInfo | null = null;
     try {
       info = await this.api.getSummonerByName(name);
     } catch {
       info = null;
+    }
+    if (!info) {
+      // 客户端接口偶尔查不到名字时，用存档兜底
+      const archived = await findArchivedPlayerIdentity(name);
+      if (archived) {
+        const tagIndex = name.lastIndexOf('#');
+        info = {
+          summonerId: archived.summonerId,
+          puuid: archived.puuid,
+          displayName: archived.displayName,
+          gameName: tagIndex >= 0 ? name.slice(0, tagIndex) : name,
+          tagLine: tagIndex >= 0 ? name.slice(tagIndex + 1) : undefined,
+        };
+      }
     }
     this.rememberSummonerByName(name, { at: Date.now(), info });
     return info;
@@ -1597,6 +1684,7 @@ export class ReportCollector {
   private async getRank(puuid: string, force = false): Promise<RankInfo | null> {
     const cached = this.rankCache.get(puuid);
     if (!force && cached && Date.now() - cached.at < 24 * 60 * 60_000) return cached.rank;
+    if (!this.api) return cached?.rank ?? null;
     const rank = await this.api.getRankedStats(puuid);
     this.rememberRank(puuid, { at: Date.now(), rank });
     return rank;
@@ -1634,6 +1722,8 @@ export class ReportCollector {
     summoner: SummonerInfo,
     context?: GameContext,
   ): Promise<{ games: RawGame[]; latestGameId: number }> {
+    const api = this.api;
+    if (!api) throw new HistoryUnavailableError('未连接客户端，无法读取历史战绩');
     const waitMs = this.historyRetryAt - Date.now();
     if (waitMs > 0) {
       throw new HistoryUnavailableError(
@@ -1653,7 +1743,7 @@ export class ReportCollector {
     const fetchGames = async (count: number): Promise<RawGame[]> => {
       if (!summoner.puuid) return [];
       try {
-        return await this.api.getMatchListByPuuid(summoner.puuid, count);
+        return await api.getMatchListByPuuid(summoner.puuid, count);
       } catch (error) {
         if (isHistoryBusy(error)) this.coolDownHistory();
         throw error;
@@ -1737,7 +1827,7 @@ export class ReportCollector {
 
   /** 只读取“最新一场”的 ID，非常轻量；用于判断报告缓存是否过期 */
   private async peekLatestGameId(puuid: string | undefined): Promise<number | undefined> {
-    if (!puuid) return undefined;
+    if (!puuid || !this.api) return undefined;
     try {
       const games = await this.api.getMatchListByPuuid(puuid, 1);
       const gameId = toNumber(games[0]?.gameId);
@@ -1752,6 +1842,7 @@ export class ReportCollector {
     const cached = this.gameCache.get(gameId);
     const ttl = cached?.ttlMs ?? this.options.gameTtlMs;
     if (cached && Date.now() - cached.at < ttl) return cached.game;
+    if (!this.api) return cached?.game ?? null;
 
     let game: RawGame | null = null;
     try {
@@ -1776,6 +1867,10 @@ export class ReportCollector {
     if (!force && this.championMap && Date.now() - this.championMapAt < 24 * 60 * 60_000) {
       return this.championMap;
     }
+    if (!this.api) {
+      this.championMap ??= new Map();
+      return this.championMap;
+    }
     try {
       this.championMap = await this.api.getChampionMap(force);
       this.championMapAt = Date.now();
@@ -1793,6 +1888,7 @@ export class ReportCollector {
       return this.itemPrices;
     }
     if (Date.now() < this.itemPriceRetryAt) return this.itemPrices ?? new Map();
+    if (!this.api) return this.itemPrices ?? new Map();
     try {
       this.itemPrices = await this.api.getItemPrices();
       this.itemPricesAt = Date.now();

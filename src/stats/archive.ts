@@ -2169,6 +2169,43 @@ export async function getChampionOverallWindow(
   return result;
 }
 
+/**
+ * 客户端不在线时，用本地存档反查玩家身份。
+ * 尽量按完整 Riot ID（含 #tag）匹配，找不到再退回不带 tag 的旧显示名。
+ */
+export async function findArchivedPlayerIdentity(name: string): Promise<{
+  puuid: string;
+  summonerId: number;
+  displayName: string;
+} | null> {
+  const target = name.trim();
+  if (!target) return null;
+  const db = await getDb();
+  if (!db) return null;
+  const base = target.includes('#') ? target.slice(0, target.lastIndexOf('#')) : target;
+  try {
+    const [rows] = await db.query<RowDataPacket[]>(
+      `SELECT p.puuid, p.summoner_id, p.display_name
+       FROM match_participants p
+       JOIN matches m ON m.game_id = p.game_id
+       WHERE p.puuid IS NOT NULL AND p.puuid <> ''
+         AND (p.display_name = ? OR p.display_name = ?)
+       ORDER BY (p.display_name = ?) DESC, m.game_creation DESC, p.game_id DESC
+       LIMIT 1`,
+      [target, base, target],
+    );
+    const row = rows[0];
+    if (!row?.puuid) return null;
+    return {
+      puuid: String(row.puuid),
+      summonerId: Number(row.summoner_id) || 0,
+      displayName: String(row.display_name ?? target),
+    };
+  } catch {
+    return null;
+  }
+}
+
 export async function getPlayerMatches(
   puuid: string,
   limit: number,
