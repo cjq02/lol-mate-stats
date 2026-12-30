@@ -2200,7 +2200,7 @@ test('短局里时间线证明长时间原地不动也判逃跑', () => {
   );
 });
 
-test('单次空闲不足 5 分钟但累计大量空闲仍判逃跑', () => {
+test('累计空闲达到 4 分钟且占比 30% 仍判逃跑', () => {
   // 21 分钟大乱斗：每段挂机都不长，但累计 8 分 26 秒没有补刀和战斗
   const player = {
     durationMin: 21,
@@ -2264,7 +2264,7 @@ test('单次空闲不足 5 分钟但累计大量空闲仍判逃跑', () => {
       [player, ...teammates],
     ),
     false,
-    '累计空闲不到 5 分钟时不判逃跑',
+    '累计空闲不到 4 分钟时不判逃跑',
   );
   const longGame = { ...player, durationMin: 30, idleAliveSeconds: 400 };
   assert.equal(
@@ -2273,7 +2273,48 @@ test('单次空闲不足 5 分钟但累计大量空闲仍判逃跑', () => {
       [longGame, ...teammates.map((item) => ({ ...item, durationMin: 30 }))],
     ),
     false,
-    '累计空闲占对局不到 35% 时不判逃跑',
+    '累计空闲占对局不到 30% 时不判逃跑',
+  );
+});
+
+test('大乱斗后期长时间无补刀和战斗的队友判逃跑', () => {
+  // 12/31 00:30 极地大乱斗：远古恐惧最后 4 分 28 秒活着但没有补刀和战斗，
+  // 累计空闲 4 分 40 秒占 15 分钟对局的 30.7%，旧阈值 5 分钟/35% 会漏判。
+  const player = {
+    durationMin: 15.2,
+    gold: 8319,
+    damage: 11144,
+    cs: 11,
+    kills: 4,
+    deaths: 10,
+    assists: 11,
+    visionScore: 1,
+    position: 'ARAM' as Lane,
+    killParticipation: 0.42,
+    damageTaken: 20321,
+    heal: 2971,
+    idleStreakSeconds: 268,
+    idleAliveSeconds: 280,
+    stationaryStreakSeconds: 71,
+  };
+  const teammates = [
+    { ...player, gold: 13164, damage: 22366, cs: 27, kills: 17, deaths: 14, assists: 5, damageTaken: 24347, heal: 1219, idleStreakSeconds: 11, idleAliveSeconds: 11, stationaryStreakSeconds: 0 },
+    { ...player, gold: 10698, damage: 24526, cs: 46, kills: 6, deaths: 4, assists: 24, damageTaken: 18226, heal: 5877, idleStreakSeconds: 0, idleAliveSeconds: 0, stationaryStreakSeconds: 0 },
+    { ...player, gold: 9054, damage: 18195, cs: 12, kills: 6, deaths: 12, assists: 10, damageTaken: 36044, heal: 2010, idleStreakSeconds: 0, idleAliveSeconds: 0, stationaryStreakSeconds: 0 },
+    { ...player, gold: 9509, damage: 18672, cs: 18, kills: 3, deaths: 12, assists: 18, damageTaken: 24452, heal: 2556, idleStreakSeconds: 1, idleAliveSeconds: 2, stationaryStreakSeconds: 0 },
+  ];
+  assert.equal(
+    isAfkLikeRelative(player, [player, ...teammates]),
+    true,
+    '后期挂机 4 分 40 秒、占对局 30% 以上时应判逃跑',
+  );
+  assert.equal(
+    isAfkLikeRelative(
+      { ...player, idleAliveSeconds: 239 },
+      [player, ...teammates],
+    ),
+    false,
+    '累计空闲不足 4 分钟时仍不判逃跑',
   );
 });
 

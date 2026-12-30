@@ -797,9 +797,9 @@ export const AFK_IDLE_VETO_SECONDS = AFK_IDLE_VETO_MINUTES * 60;
 /** 存活期间连续原地不动超过这么久，直接判逃跑（典型基地挂机/掉线） */
 export const AFK_STATIONARY_MINUTES = 3;
 export const AFK_STATIONARY_SECONDS = AFK_STATIONARY_MINUTES * 60;
-/** 单次空闲都没到 5 分钟时，累计空闲达到这个时长且占对局这个比例，仍判分段挂机 */
-export const AFK_TOTAL_IDLE_SECONDS = 5 * 60;
-export const AFK_TOTAL_IDLE_SHARE = 0.35;
+/** 单次空闲都不长时，累计空闲达到 4 分钟且占对局 30% 以上，仍判分段挂机 */
+export const AFK_TOTAL_IDLE_SECONDS = 4 * 60;
+export const AFK_TOTAL_IDLE_SHARE = 0.3;
 /** 输出/承伤达到队友这个比例时，认为整局一直在参战，不再拿“没补刀”当挂机证据 */
 export const AFK_COMBAT_DAMAGE_SHARE = 0.6;
 export const AFK_COMBAT_TAKEN_SHARE = 0.8;
@@ -836,8 +836,8 @@ export function isAfkLikeRelative(
   ) {
     return true;
   }
-  // 分段挂机：单次空闲都没到 5 分钟，但累计有大块时间既没补刀也没参战。
-  // 大乱斗里正常玩家几乎每分钟都有补刀或战斗，累计 5 分钟且占对局 35% 以上基本就是在挂机；
+  // 分段挂机：单次空闲都不长，但累计有大块时间既没补刀也没参战。
+  // 大乱斗里正常玩家几乎每分钟都有补刀或战斗，累计 4 分钟且占对局 30% 以上基本就是在挂机；
   // 但如果输出/承伤一直在线，说明只是在打团没补刀，不能算挂机。
   if (
     !inCombat &&
